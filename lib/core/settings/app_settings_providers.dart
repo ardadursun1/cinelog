@@ -127,6 +127,38 @@ final currentWatchRegionProvider = Provider<String>(
   (ref) => ref.watch(watchRegionProvider).value ?? 'TR',
 );
 
+const List<({int id, String name})> kStreamingProviders = [
+  (id: 8, name: 'Netflix'),
+  (id: 119, name: 'Prime Video'),
+  (id: 337, name: 'Disney+'),
+  (id: 1899, name: 'Max'),
+  (id: 350, name: 'Apple TV+'),
+  (id: 11, name: 'MUBI'),
+  (id: 1904, name: 'TV+'),
+  (id: 1750, name: 'Exxen'),
+];
+
+Set<int> parseSubscribedProviderIds(String? raw) {
+  if (raw == null || raw.trim().isEmpty) return const <int>{};
+  final result = <int>{};
+  for (final part in raw.split(',')) {
+    final id = int.tryParse(part.trim());
+    if (id != null && id > 0) result.add(id);
+  }
+  return result;
+}
+
+String? serializeSubscribedProviderIds(Set<int> ids) {
+  if (ids.isEmpty) return null;
+  final sorted = ids.toList()..sort();
+  return sorted.join(',');
+}
+
+final subscribedProvidersProvider = StreamProvider<Set<int>>((ref) => ref
+    .watch(settingsDaoProvider)
+    .watch(SettingKeys.subscribedProviders)
+    .map(parseSubscribedProviderIds));
+
 /// Persisted set of category keys (e.g. `'anime'`) that the user chose to hide.
 final excludedCategoriesProvider = StreamProvider<Set<String>>((ref) => ref
     .watch(settingsDaoProvider)

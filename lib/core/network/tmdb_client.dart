@@ -227,6 +227,8 @@ class TmdbClient {
     required bool sortByRating,
     ContentCategory? category,
     Set<String> excludedCategoryKeys = const {},
+    Set<int> watchProviderIds = const {},
+    String watchRegion = 'TR',
     int page = 1,
     CancelToken? cancelToken,
   }) async {
@@ -259,18 +261,31 @@ class TmdbClient {
     }
     excludedGenres.removeAll(includeGenres);
 
+    final rawMinVotes = _minVoteCountFor(type, category);
+    final hasProviders = watchProviderIds.isNotEmpty;
+    final effectiveMinVotes = hasProviders
+        ? (type == MediaType.movie
+            ? (rawMinVotes > 300 ? 300 : rawMinVotes)
+            : (rawMinVotes > 150 ? 150 : rawMinVotes))
+        : rawMinVotes;
+
     final query = <String, dynamic>{
       'page': page,
       'include_adult': false,
       if (type == MediaType.movie) 'include_video': false,
       'sort_by': sortByRating ? 'vote_average.desc' : 'popularity.desc',
-      if (sortByRating) 'vote_count.gte': _minVoteCountFor(type, category),
+      if (sortByRating) 'vote_count.gte': effectiveMinVotes,
       if (includeGenres.isNotEmpty) 'with_genres': includeGenres.join('|'),
       if (category?.includeOriginalLanguage != null)
         'with_original_language': category!.includeOriginalLanguage,
       if (excludedGenres.isNotEmpty) 'without_genres': excludedGenres.join(','),
       if (excludedKeywords.isNotEmpty)
         'without_keywords': excludedKeywords.join(','),
+      if (hasProviders) ...{
+        'with_watch_providers': (watchProviderIds.toList()..sort()).join('|'),
+        'watch_region': watchRegion.trim().toUpperCase(),
+        'with_watch_monetization_types': 'flatrate|free|ads',
+      },
     };
 
     final json = await _get(
@@ -291,6 +306,8 @@ class TmdbClient {
     required bool sortByRating,
     ContentCategory? category,
     Set<String> excludedCategoryKeys = const {},
+    Set<int> watchProviderIds = const {},
+    String watchRegion = 'TR',
     int page = 1,
     CancelToken? cancelToken,
   }) async {
@@ -300,6 +317,8 @@ class TmdbClient {
         sortByRating: sortByRating,
         category: category,
         excludedCategoryKeys: excludedCategoryKeys,
+        watchProviderIds: watchProviderIds,
+        watchRegion: watchRegion,
         page: page,
         cancelToken: cancelToken,
       ),
@@ -308,6 +327,8 @@ class TmdbClient {
         sortByRating: sortByRating,
         category: category,
         excludedCategoryKeys: excludedCategoryKeys,
+        watchProviderIds: watchProviderIds,
+        watchRegion: watchRegion,
         page: page,
         cancelToken: cancelToken,
       ),
@@ -351,6 +372,26 @@ class TmdbClient {
 
   Future<List<SeasonInfo>> fetchTvSeasons(int tvId) async =>
       SeasonInfo.listFromTvDetails(await _get('tv/$tvId'));
+
+  Future<SeasonDetails> fetchSeasonDetails(
+    int tvId,
+    int seasonNumber, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _get(
+      'tv/$tvId/season/$seasonNumber',
+      cancelToken: cancelToken,
+    );
+    return SeasonDetails.fromJson(json, fallbackSeason: seasonNumber);
+  }
+
+  Future<TvAiringStatus> fetchTvAiringStatus(
+    int tvId, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _get('tv/$tvId', cancelToken: cancelToken);
+    return TvAiringStatus.fromJson(json);
+  }
 
   Future<RichTitleDetails> fetchRichDetails(
     TitleKey key, {

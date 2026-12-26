@@ -59,3 +59,13 @@ final personDetailsProvider =
   return client.fetchPersonDetails(personId, excludedCategoryKeys: excluded);
 });
 
+final seasonDetailsProvider = FutureProvider.autoDispose
+    .family<SeasonDetails?, ({int tvId, int seasonNumber})>((
+  ref,
+  args,
+) async {
+  final client = ref.watch(tmdbClientProvider);
+  if (client == null) return null;
+  return client.fetchSeasonDetails(args.tvId, args.seasonNumber);
+});
+

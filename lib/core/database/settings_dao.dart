@@ -7,6 +7,7 @@ abstract final class SettingKeys {
   static const language = 'language';
   static const favoriteTitles = 'favorite_titles';
   static const watchRegion = 'watch_region';
+  static const subscribedProviders = 'subscribed_providers';
 }
 
 class SettingsDao {

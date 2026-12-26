@@ -837,3 +837,148 @@ class PersonDetails {
   }
 }
 
+class EpisodeDetail {
+  const EpisodeDetail({
+    required this.seasonNumber,
+    required this.episodeNumber,
+    this.name = '',
+    this.overview = '',
+    this.airDate,
+    this.runtimeMinutes,
+    this.stillPath,
+  });
+
+  final int seasonNumber;
+  final int episodeNumber;
+  final String name;
+  final String overview;
+  final DateTime? airDate;
+  final int? runtimeMinutes;
+  final String? stillPath;
+
+  bool isAired([DateTime? now]) {
+    final date = airDate;
+    if (date == null) return true;
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final airDay = DateTime(date.year, date.month, date.day);
+    return !airDay.isAfter(today);
+  }
+
+  static EpisodeDetail? tryParse(
+    Object? raw, {
+    required int fallbackSeason,
+  }) {
+    if (raw is! Map<String, dynamic>) return null;
+    final epNum = raw['episode_number'];
+    if (epNum is! int || epNum < 1 || epNum > SeasonInfo.maxEpisodeCount) {
+      return null;
+    }
+    final rawSeason = raw['season_number'];
+    final seasonNum =
+        rawSeason is int && rawSeason >= 0 ? rawSeason : fallbackSeason;
+    final rawAir = raw['air_date'];
+    final airDate = (rawAir is String && rawAir.trim().isNotEmpty)
+        ? DateTime.tryParse(rawAir.trim())
+        : null;
+    final rawRuntime = raw['runtime'];
+    final runtime =
+        rawRuntime is int && rawRuntime > 0 && rawRuntime < 600
+            ? rawRuntime
+            : null;
+    return EpisodeDetail(
+      seasonNumber: seasonNum,
+      episodeNumber: epNum,
+      name: _clip(raw['name'], 300),
+      overview: _clip(raw['overview'], 2000),
+      airDate: airDate,
+      runtimeMinutes: runtime,
+      stillPath: sanitizePosterPath(raw['still_path']),
+    );
+  }
+}
+
+class SeasonDetails {
+  const SeasonDetails({
+    required this.seasonNumber,
+    this.name = '',
+    this.airDate,
+    this.episodes = const [],
+  });
+
+  final int seasonNumber;
+  final String name;
+  final String? airDate;
+  final List<EpisodeDetail> episodes;
+
+  factory SeasonDetails.fromJson(
+    Map<String, dynamic> json, {
+    required int fallbackSeason,
+  }) {
+    final rawSeason = json['season_number'];
+    final seasonNum =
+        rawSeason is int && rawSeason >= 0 ? rawSeason : fallbackSeason;
+    final rawAir = _clip(json['air_date'], 32);
+    final rawEpisodes = json['episodes'];
+    final episodes = rawEpisodes is List
+        ? (rawEpisodes
+            .map((e) => EpisodeDetail.tryParse(e, fallbackSeason: seasonNum))
+            .nonNulls
+            .toList()
+          ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber)))
+        : const <EpisodeDetail>[];
+    return SeasonDetails(
+      seasonNumber: seasonNum,
+      name: _clip(json['name'], 200),
+      airDate: rawAir.isEmpty ? null : rawAir,
+      episodes: episodes,
+    );
+  }
+}
+
+class TvAiringStatus {
+  const TvAiringStatus({
+    this.seriesStatus,
+    this.nextAirDate,
+    this.lastAiredSeason,
+    this.lastAiredEpisode,
+    this.seasons = const [],
+  });
+
+  final String? seriesStatus;
+  final DateTime? nextAirDate;
+  final int? lastAiredSeason;
+  final int? lastAiredEpisode;
+  final List<SeasonInfo> seasons;
+
+  factory TvAiringStatus.fromJson(Map<String, dynamic> json) {
+    final rawStatus = _clip(json['status'], 60);
+    DateTime? nextAirDate;
+    final nextEp = json['next_episode_to_air'];
+    if (nextEp is Map<String, dynamic>) {
+      final rawAir = nextEp['air_date'];
+      if (rawAir is String && rawAir.trim().isNotEmpty) {
+        nextAirDate = DateTime.tryParse(rawAir.trim());
+      }
+    }
+    int? lastSeason;
+    int? lastEpisode;
+    final lastEp = json['last_episode_to_air'];
+    if (lastEp is Map<String, dynamic>) {
+      final s = lastEp['season_number'];
+      final e = lastEp['episode_number'];
+      if (s is int && s > 0 && e is int && e > 0) {
+        lastSeason = s;
+        lastEpisode = e;
+      }
+    }
+    return TvAiringStatus(
+      seriesStatus: rawStatus.isEmpty ? null : rawStatus,
+      nextAirDate: nextAirDate,
+      lastAiredSeason: lastSeason,
+      lastAiredEpisode: lastEpisode,
+      seasons: SeasonInfo.listFromTvDetails(json),
+    );
+  }
+}
+

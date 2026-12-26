@@ -726,6 +726,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final apiKeyState = ref.watch(apiKeyProvider);
     final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
     final watchRegion = ref.watch(currentWatchRegionProvider);
+    final subscribedProviders =
+        ref.watch(subscribedProvidersProvider).value ?? const <int>{};
     final lang = ref.watch(currentLanguageProvider);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -967,6 +969,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 value,
                               );
                         },
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        lang.pick(
+                          'Aboneliklerim (Keşfet Filtresi)',
+                          'My Subscriptions (Discover Filter)',
+                        ),
+                        style: textTheme.labelLarge?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final provider in kStreamingProviders)
+                            FilterChip(
+                              label: Text(provider.name),
+                              selected: subscribedProviders.contains(provider.id),
+                              onSelected: (selected) {
+                                final next = Set<int>.from(subscribedProviders);
+                                if (selected) {
+                                  next.add(provider.id);
+                                } else {
+                                  next.remove(provider.id);
+                                }
+                                ref.read(settingsDaoProvider).write(
+                                      SettingKeys.subscribedProviders,
+                                      serializeSubscribedProviderIds(next),
+                                    );
+                              },
+                            ),
+                        ],
                       ),
                     ],
                   ),

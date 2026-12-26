@@ -10,6 +10,7 @@ import '../../../core/settings/app_settings_providers.dart';
 import '../../../core/widgets/poster_card.dart';
 import '../../../core/widgets/responsive_poster_grid.dart';
 import '../../diary/presentation/diary_view.dart';
+import '../../episodes/data/airing_tracker_service.dart';
 import '../../lists/data/custom_list_dao.dart';
 import '../../lists/presentation/lists_providers.dart';
 import '../../title_detail/presentation/random_pick_dialog.dart';
@@ -31,6 +32,48 @@ class LibraryScreen extends ConsumerStatefulWidget {
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   final TextEditingController _searchController = TextEditingController();
   _LibraryViewMode _viewMode = _LibraryViewMode.grid;
+  bool _checkingAiring = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (ref.read(airingSessionGuardProvider.notifier).claim()) {
+        _checkAiringShows(silent: true);
+      }
+    });
+  }
+
+  Future<void> _checkAiringShows({bool silent = false}) async {
+    if (_checkingAiring) return;
+    if (!silent) setState(() => _checkingAiring = true);
+    try {
+      final result =
+          await ref.read(airingTrackerServiceProvider).checkLibraryShows();
+      if (!mounted || silent) return;
+      final lang = ref.read(currentLanguageProvider);
+      final msg = result.checked == 0
+          ? lang.pick(
+              'Kontrol edilecek takip edilen dizi bulunamadı.',
+              'No tracked TV shows found to check.',
+            )
+          : result.newEpisodesFound > 0
+              ? lang.pick(
+                  '${result.checked} dizi kontrol edildi · ${result.newEpisodesFound} dizide yeni bölüm var!',
+                  'Checked ${result.checked} shows · ${result.newEpisodesFound} have new episodes!',
+                )
+              : lang.pick(
+                  '${result.checked} dizi kontrol edildi · Tüm bölümler güncel.',
+                  'Checked ${result.checked} shows · All episodes are up to date.',
+                );
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted && !silent) setState(() => _checkingAiring = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -303,6 +346,24 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       },
                     ),
                   ],
+                  if (allEntries.any((e) => e.isTv)) ...[
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: lang.pick(
+                        'Yeni bölümleri kontrol et',
+                        'Check for new episodes',
+                      ),
+                      onPressed:
+                          _checkingAiring ? null : () => _checkAiringShows(),
+                      icon: _checkingAiring
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.update_rounded, size: 20),
+                    ),
+                  ],
                   const SizedBox(width: 10),
                   SegmentedButton<_LibraryViewMode>(
                     showSelectedIcon: false,
@@ -520,6 +581,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     userRating: entry.item.userRating,
                     progressLabel: entry.progressLabel,
                     nextEpisodeLabel: entry.nextEpisodeLabel,
+                    airingBadgeLabel: entry.airingBadgeFor(lang),
                     onMarkNextEpisode: nextEp == null
                         ? null
                         : () => _markNextEpisode(entry, nextEp),

@@ -57,6 +57,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
 
   _DiscoverFeed _feed = _DiscoverFeed.topAll;
   String? _selectedCategoryKey;
+  bool _subscriptionsOnly = false;
   String _activeQuery = '';
   String? _loadedSignature;
   List<TmdbSearchItem> _items = const [];
@@ -117,12 +118,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final category = _selectedCategoryKey != null
         ? kCategoryByKey[_selectedCategoryKey!]
         : null;
+    final subscribed = _subscriptionsOnly
+        ? (ref.read(subscribedProvidersProvider).value ?? const <int>{})
+        : const <int>{};
+    final watchRegion = ref.read(currentWatchRegionProvider);
 
     return switch (_feed) {
       _DiscoverFeed.topAll => client.discoverCombined(
           sortByRating: true,
           category: category,
           excludedCategoryKeys: excluded,
+          watchProviderIds: subscribed,
+          watchRegion: watchRegion,
           page: page,
           cancelToken: token,
         ),
@@ -131,6 +138,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           sortByRating: true,
           category: category,
           excludedCategoryKeys: excluded,
+          watchProviderIds: subscribed,
+          watchRegion: watchRegion,
           page: page,
           cancelToken: token,
         ),
@@ -139,6 +148,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           sortByRating: true,
           category: category,
           excludedCategoryKeys: excluded,
+          watchProviderIds: subscribed,
+          watchRegion: watchRegion,
           page: page,
           cancelToken: token,
         ),
@@ -146,6 +157,8 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           sortByRating: false,
           category: category,
           excludedCategoryKeys: excluded,
+          watchProviderIds: subscribed,
+          watchRegion: watchRegion,
           page: page,
           cancelToken: token,
         ),
@@ -260,20 +273,69 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final catName = _selectedCategoryKey != null
         ? kCategoryByKey[_selectedCategoryKey!]?.labelFor(lang)
         : null;
+    final subTag = _subscriptionsOnly
+        ? lang.pick(' · Aboneliklerim', ' · My Subscriptions')
+        : '';
     final source = _activeQuery.isNotEmpty
         ? lang.pick(
             '"$_activeQuery" arama sonuçlarından',
             'From "$_activeQuery" search results',
           )
         : lang.pick(
-            '${_feed.labelFor(lang)}${catName != null ? " · $catName" : ""} listesinden',
-            'From ${_feed.labelFor(lang)}${catName != null ? " · $catName" : ""}',
+            '${_feed.labelFor(lang)}${catName != null ? " · $catName" : ""}$subTag listesinden',
+            'From ${_feed.labelFor(lang)}${catName != null ? " · $catName" : ""}$subTag',
           );
     showRandomPickDialog(
       context,
       candidates: pool,
       sourceLabel: source,
       lang: lang,
+    );
+  }
+
+  Future<Set<int>?> _openSubscriptionsDialog(
+    Set<int> current,
+    AppLanguage lang,
+  ) {
+    final selected = Set<int>.from(current);
+    return showDialog<Set<int>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(lang.pick('Aboneliklerimi Seç', 'Select My Subscriptions')),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final provider in kStreamingProviders)
+                  FilterChip(
+                    label: Text(provider.name),
+                    selected: selected.contains(provider.id),
+                    onSelected: (isSel) => setDialogState(() {
+                      if (isSel) {
+                        selected.add(provider.id);
+                      } else {
+                        selected.remove(provider.id);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(lang.pick('Vazgeç', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(selected),
+              child: Text(lang.pick('Kaydet', 'Save')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -309,6 +371,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final lang = ref.watch(currentLanguageProvider);
     final excludedAsync = ref.watch(excludedCategoriesProvider);
     final excluded = excludedAsync.value ?? const <String>{};
+    final subscribedIds =
+        ref.watch(subscribedProvidersProvider).value ?? const <int>{};
+    final watchRegion = ref.watch(currentWatchRegionProvider);
     final focusNode = ref.watch(searchFocusNodeProvider);
     final scheme = Theme.of(context).colorScheme;
 
@@ -329,7 +394,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       return const MissingKeyHint();
     }
 
-    final signature = '${keyState.key}|${lang.name}|${excluded.join(',')}';
+    final subSig = _subscriptionsOnly
+        ? '${(subscribedIds.toList()..sort()).join(',')}:$watchRegion'
+        : 'all';
+    final signature =
+        '${keyState.key}|${lang.name}|${excluded.join(',')}|$subSig';
     if (_loadedSignature != signature) {
       _loadedSignature = signature;
       if (_selectedCategoryKey != null &&
@@ -399,6 +468,33 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       _loadFirstPage('');
                     },
                   ),
+              if (_activeQuery.isEmpty)
+                FilterChip(
+                  avatar: const Icon(Icons.subscriptions_outlined, size: 17),
+                  label: Text(
+                    lang.pick(
+                      'Sadece Aboneliklerimde',
+                      'My Subscriptions Only',
+                    ),
+                  ),
+                  selected: _subscriptionsOnly,
+                  onSelected: (selected) async {
+                    if (selected && subscribedIds.isEmpty) {
+                      final picked = await _openSubscriptionsDialog(
+                        subscribedIds,
+                        lang,
+                      );
+                      if (picked == null || picked.isEmpty || !mounted) return;
+                      await ref.read(settingsDaoProvider).write(
+                            SettingKeys.subscribedProviders,
+                            serializeSubscribedProviderIds(picked),
+                          );
+                    }
+                    if (!mounted) return;
+                    setState(() => _subscriptionsOnly = selected);
+                    _loadFirstPage('');
+                  },
+                ),
               if (_items.isNotEmpty)
                 ActionChip(
                   avatar: Icon(

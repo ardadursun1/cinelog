@@ -19,6 +19,7 @@ class PosterCard extends ConsumerStatefulWidget {
     this.progressLabel,
     this.nextEpisodeLabel,
     this.onMarkNextEpisode,
+    this.airingBadgeLabel,
   });
 
   final TitleSummary summary;
@@ -29,6 +30,7 @@ class PosterCard extends ConsumerStatefulWidget {
   final String? progressLabel;
   final String? nextEpisodeLabel;
   final VoidCallback? onMarkNextEpisode;
+  final String? airingBadgeLabel;
 
   @override
   ConsumerState<PosterCard> createState() => _PosterCardState();
@@ -109,7 +111,8 @@ class _PosterCardState extends ConsumerState<PosterCard> {
                         ),
                       if (summary.formattedVoteAverage != null ||
                           widget.userRating != null ||
-                          status != null)
+                          status != null ||
+                          widget.airingBadgeLabel != null)
                         Positioned(
                           top: 8,
                           left: 8,
@@ -145,6 +148,18 @@ class _PosterCardState extends ConsumerState<PosterCard> {
                                   background: status.color(scheme),
                                   foreground: Colors.white,
                                 ),
+                              if (widget.airingBadgeLabel != null) ...[
+                                if (summary.formattedVoteAverage != null ||
+                                    widget.userRating != null ||
+                                    status != null)
+                                  const SizedBox(height: 4),
+                                _Badge(
+                                  icon: Icons.new_releases_outlined,
+                                  label: widget.airingBadgeLabel!,
+                                  background: Colors.indigo.shade700,
+                                  foreground: Colors.white,
+                                ),
+                              ],
                             ],
                           ),
                         ),

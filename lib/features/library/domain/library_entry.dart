@@ -1,4 +1,5 @@
 import '../../../core/database/app_database.dart';
+import '../../../core/l10n/app_language.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
 import 'watch_status.dart';
@@ -16,6 +17,7 @@ class LibraryEntry {
     required this.watchedEpisodeCount,
     required this.totalEpisodeCount,
     this.seasonCounts = const [],
+    this.seasonAirDates = const {},
     this.watchedEpisodes = const {},
     this.tags = const [],
     this.customListIds = const {},
@@ -26,6 +28,7 @@ class LibraryEntry {
   final LibraryItem item;
   final List<Genre> genres;
   final List<(int season, int episodeCount)> seasonCounts;
+  final Map<int, DateTime> seasonAirDates;
   final Set<(int season, int episode)> watchedEpisodes;
   final List<String> tags;
   final Set<int> customListIds;
@@ -47,9 +50,28 @@ class LibraryEntry {
         : position;
   }
 
+  /// Returns a compact airing badge label for TV shows when `nextAirDate` is known.
+  String? airingBadgeFor(AppLanguage lang, {DateTime? now}) {
+    if (!isTv) return null;
+    final nextAir = item.nextAirDate;
+    if (nextAir == null) return null;
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final airDay = DateTime(nextAir.year, nextAir.month, nextAir.day);
+    if (airDay.isAfter(today)) {
+      final d = nextAir.day.toString().padLeft(2, '0');
+      final m = nextAir.month.toString().padLeft(2, '0');
+      return lang.pick('Yeni Bölüm: $d.$m', 'Next Ep: $d.$m');
+    }
+    if (nextEpisode != null) {
+      return lang.pick('Yeni Bölüm', 'New Episode');
+    }
+    return null;
+  }
+
   /// Returns the first unwatched `(season, episode)` in chronological order
-  /// (never skipping gaps between watched seasons/episodes), or `null` if it
-  /// is a movie or already completed.
+  /// (skipping unaired future seasons and never skipping gaps between watched
+  /// episodes), or `null` if it is a movie or already completed.
   (int season, int episode)? get nextEpisode {
     if (!isTv ||
         item.status == WatchStatus.watched ||
@@ -61,7 +83,14 @@ class LibraryEntry {
     }
 
     if (seasonCounts.isNotEmpty) {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
       for (final (sNum, epCount) in seasonCounts) {
+        final seasonAir = seasonAirDates[sNum];
+        if (seasonAir != null) {
+          final airDay = DateTime(seasonAir.year, seasonAir.month, seasonAir.day);
+          if (airDay.isAfter(today)) continue;
+        }
         for (var ep = 1; ep <= epCount; ep++) {
           if (!watchedEpisodes.contains((sNum, ep))) {
             return (sNum, ep);

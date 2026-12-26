@@ -61,12 +61,21 @@ class LibraryDao {
     }
 
     final seasonsByItem = <int, List<(int, int)>>{};
+    final seasonAirDatesByItem = <int, Map<int, DateTime>>{};
     final totalEpByItem = <int, int>{};
     for (final s in seasonRows) {
       if (s.seasonNumber > 0 && s.episodeCount > 0) {
         (seasonsByItem[s.itemId] ??= []).add((s.seasonNumber, s.episodeCount));
         totalEpByItem[s.itemId] =
             (totalEpByItem[s.itemId] ?? 0) + s.episodeCount;
+        final rawAir = s.airDate;
+        if (rawAir != null && rawAir.isNotEmpty) {
+          final parsed = DateTime.tryParse(rawAir);
+          if (parsed != null) {
+            (seasonAirDatesByItem[s.itemId] ??= <int, DateTime>{})[s.seasonNumber] =
+                parsed;
+          }
+        }
       }
     }
 
@@ -99,6 +108,7 @@ class LibraryDao {
           item: item,
           genres: genresByItem[item.id] ?? const [],
           seasonCounts: seasonsByItem[item.id] ?? const [],
+          seasonAirDates: seasonAirDatesByItem[item.id] ?? const {},
           watchedEpisodes: watchedSetByItem[item.id] ?? const {},
           tags: tagsByItem[item.id] ?? const [],
           customListIds: listIdsByItem[item.id] ?? const {},

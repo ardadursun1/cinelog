@@ -41,6 +41,7 @@ class EpisodeDao {
                   seasonNumber: s.number,
                   episodeCount: s.episodeCount,
                   name: Value(s.name),
+                  airDate: Value(s.airDate),
                 ),
             ]));
       });
