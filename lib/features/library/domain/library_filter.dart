@@ -25,6 +25,8 @@ class LibraryFilter {
     this.mediaType,
     this.favoritesOnly = false,
     this.genreId,
+    this.customListId,
+    this.tag,
     this.searchQuery = '',
     this.sort = LibrarySort.addedDesc,
   });
@@ -33,6 +35,8 @@ class LibraryFilter {
   final MediaType? mediaType;
   final bool favoritesOnly;
   final int? genreId;
+  final int? customListId;
+  final String? tag;
   final String searchQuery;
   final LibrarySort sort;
 
@@ -41,6 +45,8 @@ class LibraryFilter {
     MediaType? Function()? mediaType,
     bool? favoritesOnly,
     int? Function()? genreId,
+    int? Function()? customListId,
+    String? Function()? tag,
     String? searchQuery,
     LibrarySort? sort,
   }) =>
@@ -49,6 +55,9 @@ class LibraryFilter {
         mediaType: mediaType != null ? mediaType() : this.mediaType,
         favoritesOnly: favoritesOnly ?? this.favoritesOnly,
         genreId: genreId != null ? genreId() : this.genreId,
+        customListId:
+            customListId != null ? customListId() : this.customListId,
+        tag: tag != null ? tag() : this.tag,
         searchQuery: searchQuery ?? this.searchQuery,
         sort: sort ?? this.sort,
       );
@@ -66,6 +75,14 @@ class LibraryFilter {
           (e) =>
               genreId == null || e.genres.any((g) => g.id == genreId),
         )
+        .where(
+          (e) =>
+              customListId == null ||
+              e.customListIds.contains(customListId),
+        )
+        .where(
+          (e) => tag == null || e.tags.contains(tag),
+        )
         .where((e) => _matchesQuery(e, normalizedQuery))
         .toList()
       ..sort(_compare);
@@ -79,6 +96,9 @@ class LibraryFilter {
     if (normalizeSearchText(item.originalTitle).contains(query)) return true;
     final note = item.note;
     if (note != null && normalizeSearchText(note).contains(query)) return true;
+    for (final tag in entry.tags) {
+      if (normalizeSearchText(tag).contains(query)) return true;
+    }
     for (final g in entry.genres) {
       if (normalizeSearchText(g.name).contains(query)) return true;
       if (normalizeSearchText(g.labelFor(AppLanguage.tr)).contains(query)) {

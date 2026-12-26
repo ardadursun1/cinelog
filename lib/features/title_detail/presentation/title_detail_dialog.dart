@@ -13,10 +13,13 @@ import '../../../core/network/tmdb_models.dart';
 import '../../../core/network/tmdb_providers.dart';
 import '../../../core/settings/app_settings_providers.dart';
 import '../../../core/widgets/cached_tmdb_image.dart';
+import '../../diary/presentation/diary_providers.dart';
 import '../../episodes/presentation/season_episode_panel.dart';
 import '../../library/domain/watch_status.dart';
 import '../../library/presentation/library_providers.dart';
 import '../../library/presentation/watch_status_style.dart';
+import '../../lists/data/custom_list_dao.dart';
+import '../../lists/presentation/lists_providers.dart';
 import 'person_credits_dialog.dart';
 
 Future<void> showTitleDetailDialog(
@@ -40,6 +43,7 @@ class TitleDetailDialog extends ConsumerStatefulWidget {
 
 class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
   final TextEditingController _noteController = TextEditingController();
+  final TextEditingController _tagController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final List<TitleSummary> _history = [];
 
@@ -48,10 +52,12 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
   int? _syncedRuntimeItemId;
   bool _savingNote = false;
   bool _autoAddedByFavorite = false;
+  bool _showWatchHistory = false;
 
   @override
   void dispose() {
     _noteController.dispose();
+    _tagController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -110,7 +116,9 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _boundItemId = null;
       _syncedRuntimeItemId = null;
       _autoAddedByFavorite = false;
+      _showWatchHistory = false;
       _noteController.clear();
+      _tagController.clear();
     });
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
@@ -126,7 +134,9 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _boundItemId = null;
       _syncedRuntimeItemId = null;
       _autoAddedByFavorite = false;
+      _showWatchHistory = false;
       _noteController.clear();
+      _tagController.clear();
     });
     if (_scrollController.hasClients) {
       _scrollController.jumpTo(0);
@@ -495,6 +505,10 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
                     if (item != null) ...[
                       const Divider(height: 32),
                       _buildRatingAndNote(item, lang),
+                      const SizedBox(height: 16),
+                      _buildWatchHistorySection(item, lang),
+                      const Divider(height: 28),
+                      _buildListsAndTagsSection(item, lang),
                       if (summary.mediaType == MediaType.tv) ...[
                         const Divider(height: 32),
                         SeasonEpisodePanel(
@@ -683,6 +697,384 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
               onPressed: _savingNote ? null : () => _saveNote(item.id, lang),
               icon: const Icon(Icons.save_outlined, size: 18),
               label: Text(lang.pick('Notu kaydet', 'Save note')),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static String _formatDate(DateTime date) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return '$d.$m.${date.year}';
+  }
+
+  Future<void> _pickWatchedDate(LibraryItem item) async {
+    final initial = item.watchedAt ?? DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1900),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+    );
+    if (picked == null || !mounted) return;
+    await ref.read(watchLogDaoProvider).updateWatchedAt(item.id, picked);
+  }
+
+  Future<void> _showRewatchDialog(LibraryItem item, AppLanguage lang) async {
+    DateTime selectedDate = DateTime.now();
+    int? selectedRating = item.userRating;
+    final noteController = TextEditingController();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(lang.pick('Tekrar İzleme Kaydet', 'Log Rewatch')),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(lang.pick('Tarih:', 'Date:')),
+                    const SizedBox(width: 8),
+                    ActionChip(
+                      avatar: const Icon(Icons.calendar_today, size: 16),
+                      label: Text(_formatDate(selectedDate)),
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: selectedDate,
+                          firstDate: DateTime(1900),
+                          lastDate: DateTime.now().add(const Duration(days: 365)),
+                        );
+                        if (picked != null) {
+                          setDialogState(() => selectedDate = picked);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  lang.pick('Puan (opsiyonel):', 'Rating (optional):'),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (var r = 1; r <= 10; r++)
+                      ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('$r'),
+                        selected: selectedRating == r,
+                        onSelected: (sel) => setDialogState(
+                          () => selectedRating = sel ? r : null,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteController,
+                  maxLength: kNoteMaxLength,
+                  maxLines: 2,
+                  decoration: InputDecoration(
+                    labelText: lang.pick('Not (opsiyonel)', 'Note (optional)'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(lang.pick('Vazgeç', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(lang.pick('Kaydet', 'Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final note = noteController.text;
+    noteController.dispose();
+    if (confirmed != true || !mounted) return;
+    await ref.read(watchLogDaoProvider).logWatch(
+          item.id,
+          watchedAt: selectedDate,
+          userRating: selectedRating,
+          note: note,
+          isRewatch: true,
+        );
+    setState(() => _showWatchHistory = true);
+  }
+
+  Future<void> _showQuickCreateListDialog(
+    LibraryItem item,
+    AppLanguage lang,
+  ) async {
+    final controller = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(lang.pick('Yeni Liste Oluştur', 'Create New List')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: kCustomListNameMaxLength,
+          decoration: InputDecoration(
+            hintText: lang.pick('Liste adı...', 'List name...'),
+          ),
+          onSubmitted: (v) => Navigator.of(ctx).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(lang.pick('Vazgeç', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: Text(lang.pick('Oluştur', 'Create')),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+    final dao = ref.read(customListDaoProvider);
+    final newListId = await dao.createList(name);
+    await dao.setMembership(listId: newListId, itemId: item.id, member: true);
+  }
+
+  Future<void> _addTag(int itemId) async {
+    final raw = _tagController.text;
+    if (raw.trim().isEmpty) return;
+    _tagController.clear();
+    await ref.read(itemTagDaoProvider).addTag(itemId, raw);
+  }
+
+  Widget _buildWatchHistorySection(LibraryItem item, AppLanguage lang) {
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final logs = ref.watch(itemWatchLogsProvider(item.id)).value ?? const [];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ActionChip(
+              avatar: const Icon(Icons.event_outlined, size: 17),
+              label: Text(
+                item.watchedAt != null
+                    ? lang.pick(
+                        'İzlendi: ${_formatDate(item.watchedAt!)}',
+                        'Watched: ${_formatDate(item.watchedAt!)}',
+                      )
+                    : lang.pick('İzleme tarihi seç', 'Set watch date'),
+              ),
+              onPressed: () => _pickWatchedDate(item),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => _showRewatchDialog(item, lang),
+              icon: const Icon(Icons.replay, size: 18),
+              label: Text(
+                item.rewatchCount > 0
+                    ? lang.pick(
+                        'Tekrar İzledim (+1) · ×${item.rewatchCount}',
+                        'Rewatched (+1) · ×${item.rewatchCount}',
+                      )
+                    : lang.pick('Tekrar İzledim (+1)', 'Rewatched (+1)'),
+              ),
+            ),
+            if (logs.isNotEmpty)
+              TextButton.icon(
+                onPressed: () =>
+                    setState(() => _showWatchHistory = !_showWatchHistory),
+                icon: Icon(
+                  _showWatchHistory
+                      ? Icons.expand_less
+                      : Icons.expand_more,
+                  size: 18,
+                ),
+                label: Text(
+                  lang.pick(
+                    'İzleme Geçmişi (${logs.length})',
+                    'Watch History (${logs.length})',
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (_showWatchHistory && logs.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: scheme.outlineVariant),
+            ),
+            child: Column(
+              children: [
+                for (final log in logs)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      log.isRewatch ? Icons.replay : Icons.check_circle_outline,
+                      size: 18,
+                      color: log.isRewatch
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant,
+                    ),
+                    title: Row(
+                      children: [
+                        Text(
+                          _formatDate(log.watchedAt),
+                          style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (log.isRewatch) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            lang.pick('Tekrar', 'Rewatch'),
+                            style: textTheme.labelSmall?.copyWith(
+                              color: scheme.primary,
+                            ),
+                          ),
+                        ],
+                        if (log.userRating != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '★ ${log.userRating}/10',
+                            style: textTheme.labelSmall?.copyWith(
+                              color: Colors.amber.shade700,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    subtitle: (log.note != null && log.note!.isNotEmpty)
+                        ? Text(
+                            log.note!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          )
+                        : null,
+                    trailing: IconButton(
+                      tooltip: lang.pick('Kaydı sil', 'Delete log'),
+                      icon: Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: scheme.error,
+                      ),
+                      onPressed: () =>
+                          ref.read(watchLogDaoProvider).deleteLog(log.id),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildListsAndTagsSection(LibraryItem item, AppLanguage lang) {
+    final textTheme = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final lists =
+        ref.watch(customListsProvider).value ?? const <CustomListSummary>[];
+    final memberListIds =
+        ref.watch(itemListIdsProvider(item.id)).value ?? const <int>{};
+    final tags = ref.watch(itemTagsProvider(item.id)).value ?? const <String>[];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          lang.pick('Listeler', 'Lists'),
+          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final summary in lists)
+              FilterChip(
+                visualDensity: VisualDensity.compact,
+                label: Text(summary.list.name),
+                selected: memberListIds.contains(summary.list.id),
+                onSelected: (selected) => ref
+                    .read(customListDaoProvider)
+                    .setMembership(
+                      listId: summary.list.id,
+                      itemId: item.id,
+                      member: selected,
+                    ),
+              ),
+            ActionChip(
+              visualDensity: VisualDensity.compact,
+              avatar: Icon(Icons.add, size: 16, color: scheme.primary),
+              label: Text(lang.pick('Yeni Liste', 'New List')),
+              onPressed: () => _showQuickCreateListDialog(item, lang),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Text(
+          lang.pick('Etiketler', 'Tags'),
+          style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final tag in tags)
+              InputChip(
+                visualDensity: VisualDensity.compact,
+                label: Text('#$tag'),
+                onDeleted: () =>
+                    ref.read(itemTagDaoProvider).removeTag(item.id, tag),
+              ),
+            SizedBox(
+              width: 180,
+              height: 36,
+              child: TextField(
+                controller: _tagController,
+                onSubmitted: (_) => _addTag(item.id),
+                decoration: InputDecoration(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  hintText: lang.pick('Etiket ekle...', 'Add tag...'),
+                  suffixIcon: IconButton(
+                    padding: EdgeInsets.zero,
+                    tooltip: lang.pick('Ekle', 'Add'),
+                    onPressed: () => _addTag(item.id),
+                    icon: const Icon(Icons.add, size: 18),
+                  ),
+                ),
+              ),
             ),
           ],
         ),

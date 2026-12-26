@@ -17,6 +17,8 @@ class LibraryEntry {
     required this.totalEpisodeCount,
     this.seasonCounts = const [],
     this.watchedEpisodes = const {},
+    this.tags = const [],
+    this.customListIds = const {},
     this.lastSeason,
     this.lastEpisode,
   });
@@ -25,6 +27,8 @@ class LibraryEntry {
   final List<Genre> genres;
   final List<(int season, int episodeCount)> seasonCounts;
   final Set<(int season, int episode)> watchedEpisodes;
+  final List<String> tags;
+  final Set<int> customListIds;
   final int watchedEpisodeCount;
   final int totalEpisodeCount;
   final int? lastSeason;

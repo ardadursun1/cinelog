@@ -32,6 +32,20 @@ class LetterboxdFormatException implements Exception {
   String toString() => 'LetterboxdFormatException: $messageEn';
 }
 
+class LetterboxdDiaryLog {
+  const LetterboxdDiaryLog({
+    required this.watchedAt,
+    this.userRating,
+    this.note,
+    this.isRewatch = false,
+  });
+
+  final DateTime watchedAt;
+  final int? userRating;
+  final String? note;
+  final bool isRewatch;
+}
+
 class LetterboxdFilmEntry {
   const LetterboxdFilmEntry({
     required this.name,
@@ -44,6 +58,7 @@ class LetterboxdFilmEntry {
     this.isFavorite = false,
     this.addedAt,
     this.watchedAt,
+    this.diaryLogs = const [],
   });
 
   final String name;
@@ -56,6 +71,7 @@ class LetterboxdFilmEntry {
   final bool isFavorite;
   final DateTime? addedAt;
   final DateTime? watchedAt;
+  final List<LetterboxdDiaryLog> diaryLogs;
 
   String get displayLabel => year != null ? '$name ($year)' : name;
 }
@@ -378,6 +394,7 @@ abstract final class LetterboxdCodec {
         final reviewText = file.kind == LetterboxdFileKind.reviews
             ? _cleanReviewText(cellAt(row, const ['review']))
             : null;
+        final isRewatch = _parseBoolFlag(cellAt(row, const ['rewatch']));
 
         acc.recordEarliestAdded(logDate ?? watchedDate);
 
@@ -387,17 +404,34 @@ abstract final class LetterboxdCodec {
           case LetterboxdFileKind.watched:
             acc.markWatched(watchedDate ?? logDate);
           case LetterboxdFileKind.diary:
-            acc.markWatched(watchedDate ?? logDate);
+            final effectiveDate = watchedDate ?? logDate;
+            acc.markWatched(effectiveDate);
             if (rating != null) {
-              acc.recordDiaryRating(rating, watchedDate ?? logDate);
+              acc.recordDiaryRating(rating, effectiveDate);
+            }
+            if (effectiveDate != null) {
+              acc.recordDiaryLog(
+                watchedAt: effectiveDate,
+                userRating: rating,
+                isRewatch: isRewatch,
+              );
             }
           case LetterboxdFileKind.reviews:
-            acc.markWatched(watchedDate ?? logDate);
+            final effectiveDate = watchedDate ?? logDate;
+            acc.markWatched(effectiveDate);
             if (rating != null) {
-              acc.recordDiaryRating(rating, watchedDate ?? logDate);
+              acc.recordDiaryRating(rating, effectiveDate);
             }
             if (reviewText != null && reviewText.isNotEmpty) {
-              acc.recordReview(reviewText, watchedDate ?? logDate);
+              acc.recordReview(reviewText, effectiveDate);
+            }
+            if (effectiveDate != null) {
+              acc.recordDiaryLog(
+                watchedAt: effectiveDate,
+                userRating: rating,
+                note: reviewText,
+                isRewatch: isRewatch,
+              );
             }
           case LetterboxdFileKind.ratings:
             acc.markWatched(logDate);
@@ -451,6 +485,12 @@ abstract final class LetterboxdCodec {
       return raw;
     }
     return null;
+  }
+
+  static bool _parseBoolFlag(String? raw) {
+    if (raw == null) return false;
+    final lower = raw.trim().toLowerCase();
+    return lower == 'yes' || lower == 'true' || lower == '1';
   }
 
   static DateTime? _parseDate(String? raw) {
@@ -529,6 +569,34 @@ class _FilmAccumulator {
 
   DateTime? _earliestAddedAt;
   DateTime? _latestWatchedAt;
+  final Map<String, LetterboxdDiaryLog> _diaryLogsByKey = {};
+
+  void recordDiaryLog({
+    required DateTime watchedAt,
+    int? userRating,
+    String? note,
+    bool isRewatch = false,
+  }) {
+    final dayKey =
+        '${watchedAt.year}-${watchedAt.month.toString().padLeft(2, '0')}-'
+        '${watchedAt.day.toString().padLeft(2, '0')}|${isRewatch ? 1 : 0}';
+    final prev = _diaryLogsByKey[dayKey];
+    if (prev == null) {
+      _diaryLogsByKey[dayKey] = LetterboxdDiaryLog(
+        watchedAt: watchedAt,
+        userRating: userRating,
+        note: note,
+        isRewatch: isRewatch,
+      );
+    } else {
+      _diaryLogsByKey[dayKey] = LetterboxdDiaryLog(
+        watchedAt: prev.watchedAt,
+        userRating: userRating ?? prev.userRating,
+        note: note ?? prev.note,
+        isRewatch: prev.isRewatch || isRewatch,
+      );
+    }
+  }
 
   void recordEarliestAdded(DateTime? date) {
     if (date == null) return;
@@ -579,6 +647,8 @@ class _FilmAccumulator {
     final status = _hasWatched || !_hasPlanned
         ? WatchStatus.watched
         : WatchStatus.planned;
+    final sortedLogs = _diaryLogsByKey.values.toList()
+      ..sort((a, b) => a.watchedAt.compareTo(b.watchedAt));
     return LetterboxdFilmEntry(
       name: name,
       year: year,
@@ -592,6 +662,7 @@ class _FilmAccumulator {
       watchedAt: status == WatchStatus.watched
           ? (_latestWatchedAt ?? _earliestAddedAt)
           : null,
+      diaryLogs: sortedLogs,
     );
   }
 }

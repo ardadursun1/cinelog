@@ -12,7 +12,7 @@ class LibraryDao {
 
   final AppDatabase _db;
 
-  /// Streams all library entries using 4 flat queries merged in O(N) memory
+  /// Streams all library entries using flat queries merged in O(N) memory
   /// instead of N*6 correlated SQL subqueries.
   Stream<List<LibraryEntry>> watchEntries() async* {
     yield await _loadEntries();
@@ -22,6 +22,8 @@ class LibraryDao {
         _db.itemGenres,
         _db.tvSeasons,
         _db.watchedEpisodes,
+        _db.itemTags,
+        _db.customListItems,
       ]),
     );
     await for (final _ in updates) {
@@ -42,11 +44,16 @@ class LibraryDao {
             ]))
           .get(),
       _db.select(_db.watchedEpisodes).get(),
+      (_db.select(_db.itemTags)..orderBy([(t) => OrderingTerm.asc(t.tag)]))
+          .get(),
+      _db.select(_db.customListItems).get(),
     ]);
 
     final genreRows = results[0] as List<ItemGenre>;
     final seasonRows = results[1] as List<TvSeason>;
     final episodeRows = results[2] as List<WatchedEpisode>;
+    final tagRows = results[3] as List<ItemTag>;
+    final listItemRows = results[4] as List<CustomListItem>;
 
     final genresByItem = <int, List<Genre>>{};
     for (final g in genreRows) {
@@ -76,6 +83,16 @@ class LibraryDao {
       }
     }
 
+    final tagsByItem = <int, List<String>>{};
+    for (final t in tagRows) {
+      (tagsByItem[t.itemId] ??= []).add(t.tag);
+    }
+
+    final listIdsByItem = <int, Set<int>>{};
+    for (final li in listItemRows) {
+      (listIdsByItem[li.itemId] ??= <int>{}).add(li.listId);
+    }
+
     return [
       for (final item in items)
         LibraryEntry(
@@ -83,6 +100,8 @@ class LibraryDao {
           genres: genresByItem[item.id] ?? const [],
           seasonCounts: seasonsByItem[item.id] ?? const [],
           watchedEpisodes: watchedSetByItem[item.id] ?? const {},
+          tags: tagsByItem[item.id] ?? const [],
+          customListIds: listIdsByItem[item.id] ?? const {},
           watchedEpisodeCount: watchedSetByItem[item.id]?.length ?? 0,
           totalEpisodeCount: totalEpByItem[item.id] ?? 0,
           lastSeason: lastEpByItem[item.id]?.$1,

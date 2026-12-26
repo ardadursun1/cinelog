@@ -464,8 +464,40 @@ class LetterboxdImportService {
         isFavorite: x.isFavorite || y.isFavorite,
         addedAt: _earlierDate(x.addedAt, y.addedAt),
         watchedAt: _laterDate(x.watchedAt, y.watchedAt),
+        diaryLogs: _mergeDiaryLogs(x.diaryLogs, y.diaryLogs),
       ),
     );
+  }
+
+  static List<LetterboxdDiaryLog> _mergeDiaryLogs(
+    List<LetterboxdDiaryLog> a,
+    List<LetterboxdDiaryLog> b,
+  ) {
+    if (a.isEmpty) return b;
+    if (b.isEmpty) return a;
+    final byKey = <String, LetterboxdDiaryLog>{};
+    for (final log in [...a, ...b]) {
+      final key = _diaryLogKey(log.watchedAt, log.isRewatch);
+      final prev = byKey[key];
+      if (prev == null) {
+        byKey[key] = log;
+      } else {
+        byKey[key] = LetterboxdDiaryLog(
+          watchedAt: prev.watchedAt,
+          userRating: log.userRating ?? prev.userRating,
+          note: log.note ?? prev.note,
+          isRewatch: prev.isRewatch || log.isRewatch,
+        );
+      }
+    }
+    return byKey.values.toList()
+      ..sort((x, y) => x.watchedAt.compareTo(y.watchedAt));
+  }
+
+  static String _diaryLogKey(DateTime date, bool isRewatch) {
+    final local = date.isUtc ? date.toLocal() : date;
+    return '${local.year}-${local.month.toString().padLeft(2, '0')}-'
+        '${local.day.toString().padLeft(2, '0')}|${isRewatch ? 1 : 0}';
   }
 
   static DateTime? _earlierDate(DateTime? a, DateTime? b) {
@@ -493,6 +525,17 @@ class LetterboxdImportService {
         for (final row in existingRows)
           (tmdbId: row.tmdbId, mediaType: row.mediaType): row,
       };
+      final existingLogs = await _db.select(_db.watchLogs).get();
+      final existingLogKeysByItem = <int, Set<String>>{};
+      final existingRewatchLogsByItem = <int, int>{};
+      for (final log in existingLogs) {
+        (existingLogKeysByItem[log.itemId] ??= <String>{})
+            .add(_diaryLogKey(log.watchedAt, log.isRewatch));
+        if (log.isRewatch) {
+          existingRewatchLogsByItem[log.itemId] =
+              (existingRewatchLogsByItem[log.itemId] ?? 0) + 1;
+        }
+      }
 
       final now = DateTime.now();
 
@@ -573,6 +616,13 @@ class LetterboxdImportService {
               }
             }
           });
+          await _syncDiaryLogs(
+            itemId: newId,
+            logs: entry.diaryLogs,
+            existingKeys: const <String>{},
+            currentRewatchCount: 0,
+            existingRewatchLogCount: 0,
+          );
           inserted++;
         } else {
           // Non-destructive merge: never downgrade watched -> planned or erase
@@ -589,25 +639,35 @@ class LetterboxdImportService {
               ? (entry.watchedAt ?? existing.watchedAt ?? now)
               : existing.watchedAt;
 
+          final hasLogChanges = await _syncDiaryLogs(
+            itemId: existing.id,
+            logs: entry.diaryLogs,
+            existingKeys: existingLogKeysByItem[existing.id] ?? const <String>{},
+            currentRewatchCount: existing.rewatchCount,
+            existingRewatchLogCount: existingRewatchLogsByItem[existing.id] ?? 0,
+          );
+
           final hasChanges = mergedStatus != existing.status ||
               mergedFavorite != existing.isFavorite ||
               mergedRating != existing.userRating ||
               mergedNote != existing.note ||
               mergedWatchedAt != existing.watchedAt;
 
-          if (hasChanges) {
-            await (_db.update(_db.libraryItems)
-                  ..where((t) => t.id.equals(existing.id)))
-                .write(
-              LibraryItemsCompanion(
-                status: Value(mergedStatus),
-                isFavorite: Value(mergedFavorite),
-                userRating: Value(mergedRating),
-                note: Value(mergedNote),
-                watchedAt: Value(mergedWatchedAt),
-                updatedAt: Value(now),
-              ),
-            );
+          if (hasChanges || hasLogChanges) {
+            if (hasChanges) {
+              await (_db.update(_db.libraryItems)
+                    ..where((t) => t.id.equals(existing.id)))
+                  .write(
+                LibraryItemsCompanion(
+                  status: Value(mergedStatus),
+                  isFavorite: Value(mergedFavorite),
+                  userRating: Value(mergedRating),
+                  note: Value(mergedNote),
+                  watchedAt: Value(mergedWatchedAt),
+                  updatedAt: Value(now),
+                ),
+              );
+            }
             updated++;
           } else {
             unchanged++;
@@ -617,6 +677,49 @@ class LetterboxdImportService {
     });
 
     return (inserted: inserted, updated: updated, unchanged: unchanged);
+  }
+
+  Future<bool> _syncDiaryLogs({
+    required int itemId,
+    required List<LetterboxdDiaryLog> logs,
+    required Set<String> existingKeys,
+    required int currentRewatchCount,
+    required int existingRewatchLogCount,
+  }) async {
+    if (logs.isEmpty) return false;
+    final seen = Set<String>.from(existingKeys);
+    final toInsert = <WatchLogsCompanion>[];
+    var addedRewatches = 0;
+
+    for (final log in logs) {
+      final key = _diaryLogKey(log.watchedAt, log.isRewatch);
+      if (!seen.add(key)) continue;
+      toInsert.add(
+        WatchLogsCompanion.insert(
+          itemId: itemId,
+          watchedAt: log.watchedAt,
+          userRating: Value(log.userRating),
+          note: Value(log.note),
+          isRewatch: Value(log.isRewatch),
+        ),
+      );
+      if (log.isRewatch) addedRewatches++;
+    }
+
+    if (toInsert.isEmpty) return false;
+    await _db.batch((b) => b.insertAll(_db.watchLogs, toInsert));
+
+    final totalRewatchLogs = existingRewatchLogCount + addedRewatches;
+    if (totalRewatchLogs > currentRewatchCount) {
+      await (_db.update(_db.libraryItems)..where((t) => t.id.equals(itemId)))
+          .write(
+        LibraryItemsCompanion(
+          rewatchCount: Value(totalRewatchLogs),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+    }
+    return true;
   }
 }
 

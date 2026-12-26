@@ -110,6 +110,11 @@ class LibraryFilterNotifier extends Notifier<LibraryFilter> {
   void setGenreId(int? genreId) =>
       state = state.copyWith(genreId: () => genreId);
 
+  void setCustomListId(int? listId) =>
+      state = state.copyWith(customListId: () => listId);
+
+  void setTag(String? tag) => state = state.copyWith(tag: () => tag);
+
   void setSearchQuery(String query) =>
       state = state.copyWith(searchQuery: query);
 
