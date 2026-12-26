@@ -107,8 +107,45 @@ class LibraryDao {
             t.mediaType.equalsValue(key.mediaType)))
       .getSingleOrNull();
 
+  Stream<Set<TitleKey>> watchFavoriteKeys() => (_db.select(_db.libraryItems)
+        ..where((t) => t.isFavorite.equals(true)))
+      .watch()
+      .map((rows) => {
+            for (final r in rows) (tmdbId: r.tmdbId, mediaType: r.mediaType),
+          });
+
+  Future<void> setFavorite(TitleKey key, {required bool isFavorite}) =>
+      (_db.update(_db.libraryItems)
+            ..where((t) =>
+                t.tmdbId.equals(key.tmdbId) &
+                t.mediaType.equalsValue(key.mediaType)))
+          .write(
+        LibraryItemsCompanion(
+          isFavorite: Value(isFavorite),
+          updatedAt: Value(DateTime.now()),
+        ),
+      );
+
+  Future<bool?> toggleFavorite(TitleKey key) => _db.transaction(() async {
+        final item = await findByKey(key);
+        if (item == null) return null;
+        final next = !item.isFavorite;
+        await _update(
+          item.id,
+          LibraryItemsCompanion(
+            isFavorite: Value(next),
+            updatedAt: Value(DateTime.now()),
+          ),
+        );
+        return next;
+      });
+
   /// Inserts the title with its genres. Returns the new item id.
-  Future<int> add(TitleSummary summary, WatchStatus status) {
+  Future<int> add(
+    TitleSummary summary,
+    WatchStatus status, {
+    bool isFavorite = false,
+  }) {
     final now = DateTime.now();
     return _db.transaction(() async {
       final id = await _db.into(_db.libraryItems).insert(
@@ -122,6 +159,7 @@ class LibraryDao {
               releaseYear: Value(summary.releaseYear),
               runtimeMinutes: Value(summary.runtimeMinutes),
               status: status,
+              isFavorite: Value(isFavorite),
               addedAt: now,
               updatedAt: now,
               watchedAt: Value(status == WatchStatus.watched ? now : null),

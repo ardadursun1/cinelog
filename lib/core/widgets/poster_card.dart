@@ -209,19 +209,29 @@ class _PosterCardState extends ConsumerState<PosterCard> {
                                 active: isFavorite,
                                 activeColor: Colors.pinkAccent.shade400,
                                 onPressed: () async {
-                                  final wasNullStatus = status == null;
+                                  if (status == null) {
+                                    _autoAddedByFavorite = true;
+                                    await ref
+                                        .read(libraryServiceProvider)
+                                        .add(
+                                          summary,
+                                          WatchStatus.planned,
+                                          isFavorite: true,
+                                        );
+                                    return;
+                                  }
                                   final shouldUndoAutoAdd =
                                       _autoAddedByFavorite &&
                                           status == WatchStatus.planned &&
                                           widget.userRating == null;
-                                  final added = await toggleFavoriteTitle(
-                                    ref,
-                                    summary.key,
-                                  );
-                                  if (added && wasNullStatus) {
-                                    _autoAddedByFavorite = true;
-                                    onQuickStatus(WatchStatus.planned);
-                                  } else if (!added && shouldUndoAutoAdd) {
+                                  final nextFav = !isFavorite;
+                                  await ref
+                                      .read(libraryDaoProvider)
+                                      .setFavorite(
+                                        summary.key,
+                                        isFavorite: nextFav,
+                                      );
+                                  if (!nextFav && shouldUndoAutoAdd) {
                                     _autoAddedByFavorite = false;
                                     await ref
                                         .read(libraryServiceProvider)

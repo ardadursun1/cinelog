@@ -4,12 +4,11 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
-import '../../../core/database/settings_dao.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
 import '../../../core/network/tmdb_models.dart';
-import '../../../core/settings/app_settings_providers.dart';
 import '../../library/domain/watch_status.dart';
+import 'auto_backup_service.dart';
 import 'backup_codec.dart';
 
 class ImportResult {
@@ -24,24 +23,35 @@ class ImportResult {
   final List<String> errors;
 }
 
+class _BackupSnapshot {
+  const _BackupSnapshot(this.items, this.customLists);
+
+  final List<BackupItem> items;
+  final List<BackupCustomList> customLists;
+}
+
 class BackupService {
-  BackupService(this._db);
+  BackupService(this._db, [this._autoBackup]);
 
   final AppDatabase _db;
+  final AutoBackupService? _autoBackup;
 
-  Future<Set<TitleKey>> _readFavorites() async {
-    final row = await (_db.select(_db.appSettings)
-          ..where((t) => t.name.equals(SettingKeys.favoriteTitles)))
-        .getSingleOrNull();
-    return parseFavoriteTitleKeys(row?.value);
-  }
-
-  Future<List<BackupItem>> _readAll() async {
+  Future<_BackupSnapshot> _readAll() async {
     final items = await _db.select(_db.libraryItems).get();
     final genres = await _db.select(_db.itemGenres).get();
     final seasons = await _db.select(_db.tvSeasons).get();
     final episodes = await _db.select(_db.watchedEpisodes).get();
-    final favorites = await _readFavorites();
+    final tags = await _db.select(_db.itemTags).get();
+    final logs = await _db.select(_db.watchLogs).get();
+    final people = await _db.select(_db.itemPeople).get();
+    final lists = await (_db.select(_db.customLists)
+          ..orderBy([(t) => OrderingTerm.asc(t.sortOrder)]))
+        .get();
+    final listItems = await _db.select(_db.customListItems).get();
+
+    final keyById = <int, TitleKey>{
+      for (final i in items) i.id: (tmdbId: i.tmdbId, mediaType: i.mediaType),
+    };
 
     final genresBy = <int, List<Genre>>{};
     for (final g in genres) {
@@ -53,6 +63,7 @@ class BackupService {
         number: s.seasonNumber,
         episodeCount: s.episodeCount,
         name: s.name,
+        airDate: s.airDate,
       ));
     }
     final episodesBy = <int, List<BackupEpisode>>{};
@@ -60,41 +71,105 @@ class BackupService {
       (episodesBy[e.itemId] ??= [])
           .add(BackupEpisode(e.seasonNumber, e.episodeNumber, e.watchedAt));
     }
-
-    return [
-      for (final i in items)
-        BackupItem(
-          tmdbId: i.tmdbId,
-          mediaType: i.mediaType,
-          title: i.title,
-          originalTitle: i.originalTitle,
-          posterPath: i.posterPath,
-          overview: i.overview,
-          releaseYear: i.releaseYear,
-          runtimeMinutes: i.runtimeMinutes,
-          status: i.status,
-          userRating: i.userRating,
-          note: i.note,
-          isFavorite: favorites.contains(
-            (tmdbId: i.tmdbId, mediaType: i.mediaType),
-          ),
-          addedAt: i.addedAt,
-          updatedAt: i.updatedAt,
-          watchedAt: i.watchedAt,
-          genres: genresBy[i.id] ?? const [],
-          seasons: seasonsBy[i.id] ?? const [],
-          episodes: episodesBy[i.id] ?? const [],
+    final tagsBy = <int, List<String>>{};
+    for (final t in tags) {
+      (tagsBy[t.itemId] ??= []).add(t.tag);
+    }
+    final logsBy = <int, List<BackupWatchLog>>{};
+    for (final l in logs) {
+      (logsBy[l.itemId] ??= []).add(
+        BackupWatchLog(
+          watchedAt: l.watchedAt,
+          userRating: l.userRating,
+          note: l.note,
+          isRewatch: l.isRewatch,
         ),
-    ];
+      );
+    }
+    final peopleBy = <int, List<BackupPerson>>{};
+    for (final p in people) {
+      (peopleBy[p.itemId] ??= []).add(
+        BackupPerson(
+          personId: p.personId,
+          name: p.name,
+          role: p.role,
+          profilePath: p.profilePath,
+        ),
+      );
+    }
+    final listItemsBy = <int, List<BackupCustomListItem>>{};
+    for (final li in listItems) {
+      final key = keyById[li.itemId];
+      if (key == null) continue;
+      (listItemsBy[li.listId] ??= []).add(
+        BackupCustomListItem(
+          tmdbId: key.tmdbId,
+          mediaType: key.mediaType,
+          addedAt: li.addedAt,
+        ),
+      );
+    }
+
+    return _BackupSnapshot(
+      [
+        for (final i in items)
+          BackupItem(
+            tmdbId: i.tmdbId,
+            mediaType: i.mediaType,
+            title: i.title,
+            originalTitle: i.originalTitle,
+            posterPath: i.posterPath,
+            backdropPath: i.backdropPath,
+            overview: i.overview,
+            releaseYear: i.releaseYear,
+            runtimeMinutes: i.runtimeMinutes,
+            status: i.status,
+            userRating: i.userRating,
+            note: i.note,
+            isFavorite: i.isFavorite,
+            rewatchCount: i.rewatchCount,
+            addedAt: i.addedAt,
+            updatedAt: i.updatedAt,
+            watchedAt: i.watchedAt,
+            nextAirDate: i.nextAirDate,
+            seriesStatus: i.seriesStatus,
+            genres: genresBy[i.id] ?? const [],
+            seasons: seasonsBy[i.id] ?? const [],
+            episodes: episodesBy[i.id] ?? const [],
+            tags: tagsBy[i.id] ?? const [],
+            watchLogs: logsBy[i.id] ?? const [],
+            people: peopleBy[i.id] ?? const [],
+          ),
+      ],
+      [
+        for (final l in lists)
+          BackupCustomList(
+            name: l.name,
+            iconName: l.iconName,
+            sortOrder: l.sortOrder,
+            createdAt: l.createdAt,
+            items: listItemsBy[l.id] ?? const [],
+          ),
+      ],
+    );
   }
 
-  Future<String> exportJson() async => BackupCodec.encode(await _readAll());
+  Future<String> exportJson() async {
+    final snapshot = await _readAll();
+    return BackupCodec.encode(
+      snapshot.items,
+      customLists: snapshot.customLists,
+    );
+  }
 
   /// Writes to a temp file first and renames, so an interrupted export never
   /// leaves a truncated backup at [path]. Returns the item count.
   Future<int> exportToFile(String path) async {
-    final items = await _readAll();
-    final json = BackupCodec.encode(items);
+    final snapshot = await _readAll();
+    final json = BackupCodec.encode(
+      snapshot.items,
+      customLists: snapshot.customLists,
+    );
     final tmp = File('$path.tmp');
     try {
       await tmp.writeAsString(json, flush: true);
@@ -103,12 +178,22 @@ class BackupService {
       if (await tmp.exists()) await tmp.delete();
       rethrow;
     }
-    return items.length;
+    return snapshot.items.length;
   }
 
-  /// Imports a JSON backup inside one transaction.
+  static int _statusPriority(WatchStatus status) => switch (status) {
+        WatchStatus.planned => 0,
+        WatchStatus.dropped => 1,
+        WatchStatus.onHold => 2,
+        WatchStatus.watching => 3,
+        WatchStatus.watched => 4,
+      };
+
+  /// Imports a JSON backup (`v1` or `v2`) inside one transaction.
   /// When [overwriteExisting] is `true`, conflicting entries are overwritten
-  /// with backup values; when `false`, existing ratings, notes, and `watched`
+  /// with backup values after taking an automatic safety snapshot (if an
+  /// [AutoBackupService] is attached and the library is non-empty).
+  /// When `false`, existing ratings, notes, favorites, and higher-priority
   /// statuses are preserved and only missing fields are filled in.
   /// Throws [BackupFormatException] for unusable files.
   Future<ImportResult> importJson(
@@ -116,6 +201,18 @@ class BackupService {
     bool overwriteExisting = true,
   }) async {
     final decoded = BackupCodec.decode(source);
+
+    if (overwriteExisting && _autoBackup != null) {
+      final existingCount = await _db.select(_db.libraryItems).get();
+      if (existingCount.isNotEmpty) {
+        final safetyJson = await exportJson();
+        await _autoBackup.backupJsonSnapshot(
+          safetyJson,
+          reason: 'pre_overwrite',
+        );
+      }
+    }
+
     var inserted = 0;
     var updated = 0;
 
@@ -124,14 +221,12 @@ class BackupService {
         for (final row in await _db.select(_db.libraryItems).get())
           (tmdbId: row.tmdbId, mediaType: row.mediaType): row,
       };
-      final favorites = Set<TitleKey>.of(await _readFavorites());
-      var favoritesChanged = false;
+      final itemIdByKey = <TitleKey, int>{
+        for (final entry in existing.entries) entry.key: entry.value.id,
+      };
 
       for (final item in decoded.items) {
         final key = (tmdbId: item.tmdbId, mediaType: item.mediaType);
-        if (item.isFavorite && favorites.add(key)) {
-          favoritesChanged = true;
-        }
         final existingRow = existing[key];
         final int id;
         if (existingRow != null) {
@@ -141,21 +236,29 @@ class BackupService {
             updateCompanion = _toCompanion(
               item,
               fallbackRuntime: existingRow.runtimeMinutes,
+              fallbackBackdrop: existingRow.backdropPath,
             );
           } else {
-            final mergedStatus = (existingRow.status == WatchStatus.watched ||
-                    item.status == WatchStatus.watched)
-                ? WatchStatus.watched
-                : (existingRow.status == WatchStatus.watching ||
-                        item.status == WatchStatus.watching)
-                    ? WatchStatus.watching
-                    : WatchStatus.planned;
+            final mergedStatus =
+                _statusPriority(item.status) > _statusPriority(existingRow.status)
+                    ? item.status
+                    : existingRow.status;
+            final mergedRewatch = item.rewatchCount > existingRow.rewatchCount
+                ? item.rewatchCount
+                : existingRow.rewatchCount;
             updateCompanion = LibraryItemsCompanion(
               status: Value(mergedStatus),
+              isFavorite: Value(existingRow.isFavorite || item.isFavorite),
+              rewatchCount: Value(mergedRewatch),
               userRating: Value(existingRow.userRating ?? item.userRating),
               note: Value(existingRow.note ?? item.note),
               runtimeMinutes:
                   Value(existingRow.runtimeMinutes ?? item.runtimeMinutes),
+              backdropPath:
+                  Value(existingRow.backdropPath ?? item.backdropPath),
+              nextAirDate: Value(existingRow.nextAirDate ?? item.nextAirDate),
+              seriesStatus:
+                  Value(existingRow.seriesStatus ?? item.seriesStatus),
               watchedAt: Value(existingRow.watchedAt ?? item.watchedAt),
               updatedAt: Value(DateTime.now()),
             );
@@ -168,23 +271,84 @@ class BackupService {
           id = await _db.into(_db.libraryItems).insert(companion);
           inserted++;
         }
+        itemIdByKey[key] = id;
 
         if (existingRow == null || overwriteExisting) {
           await (_db.delete(_db.itemGenres)..where((t) => t.itemId.equals(id)))
               .go();
+          if (item.tags.isNotEmpty || overwriteExisting) {
+            await (_db.delete(_db.itemTags)..where((t) => t.itemId.equals(id)))
+                .go();
+          }
+          if (item.watchLogs.isNotEmpty || overwriteExisting) {
+            await (_db.delete(_db.watchLogs)..where((t) => t.itemId.equals(id)))
+                .go();
+          }
+          if (item.people.isNotEmpty || overwriteExisting) {
+            await (_db.delete(_db.itemPeople)
+                  ..where((t) => t.itemId.equals(id)))
+                .go();
+          }
         }
+
         await _db.batch((b) {
           b.insertAll(
             _db.itemGenres,
             [
               for (final g in item.genres)
                 ItemGenresCompanion.insert(
-                    itemId: id, genreId: g.id, genreName: g.name),
+                  itemId: id,
+                  genreId: g.id,
+                  genreName: g.name,
+                ),
             ],
             mode: overwriteExisting
                 ? InsertMode.insertOrReplace
                 : InsertMode.insertOrIgnore,
           );
+          if (item.tags.isNotEmpty) {
+            b.insertAll(
+              _db.itemTags,
+              [
+                for (final tag in item.tags)
+                  ItemTagsCompanion.insert(itemId: id, tag: tag),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            );
+          }
+          if (item.people.isNotEmpty) {
+            b.insertAll(
+              _db.itemPeople,
+              [
+                for (final p in item.people)
+                  ItemPeopleCompanion.insert(
+                    itemId: id,
+                    personId: p.personId,
+                    name: p.name,
+                    role: p.role,
+                    profilePath: Value(p.profilePath),
+                  ),
+              ],
+              mode: overwriteExisting
+                  ? InsertMode.insertOrReplace
+                  : InsertMode.insertOrIgnore,
+            );
+          }
+          if (item.watchLogs.isNotEmpty) {
+            b.insertAll(
+              _db.watchLogs,
+              [
+                for (final l in item.watchLogs)
+                  WatchLogsCompanion.insert(
+                    itemId: id,
+                    watchedAt: l.watchedAt,
+                    userRating: Value(l.userRating),
+                    note: Value(l.note),
+                    isRewatch: Value(l.isRewatch),
+                  ),
+              ],
+            );
+          }
           if (item.mediaType == MediaType.tv) {
             b.insertAllOnConflictUpdate(_db.tvSeasons, [
               for (final s in item.seasons)
@@ -193,6 +357,7 @@ class BackupService {
                   seasonNumber: s.number,
                   episodeCount: s.episodeCount,
                   name: Value(s.name),
+                  airDate: Value(s.airDate),
                 ),
             ]);
             b.insertAll(
@@ -212,13 +377,60 @@ class BackupService {
         });
       }
 
-      if (favoritesChanged) {
-        await _db.into(_db.appSettings).insertOnConflictUpdate(
-              AppSettingsCompanion.insert(
-                name: SettingKeys.favoriteTitles,
-                value: serializeFavoriteTitleKeys(favorites),
+      if (decoded.customLists.isNotEmpty) {
+        final existingLists = {
+          for (final l in await _db.select(_db.customLists).get()) l.name: l.id,
+        };
+        for (final list in decoded.customLists) {
+          var listId = existingLists[list.name];
+          if (listId == null) {
+            listId = await _db.into(_db.customLists).insert(
+                  CustomListsCompanion.insert(
+                    name: list.name,
+                    iconName: Value(list.iconName),
+                    sortOrder: Value(list.sortOrder),
+                    createdAt: list.createdAt,
+                  ),
+                );
+            existingLists[list.name] = listId;
+          } else if (overwriteExisting) {
+            await (_db.update(_db.customLists)
+                  ..where((t) => t.id.equals(listId!)))
+                .write(
+              CustomListsCompanion(
+                iconName: Value(list.iconName),
+                sortOrder: Value(list.sortOrder),
               ),
             );
+            await (_db.delete(_db.customListItems)
+                  ..where((t) => t.listId.equals(listId!)))
+                .go();
+          }
+
+          final entries = <CustomListItemsCompanion>[];
+          for (final li in list.items) {
+            final itemId =
+                itemIdByKey[(tmdbId: li.tmdbId, mediaType: li.mediaType)];
+            if (itemId != null) {
+              entries.add(
+                CustomListItemsCompanion.insert(
+                  listId: listId,
+                  itemId: itemId,
+                  addedAt: li.addedAt,
+                ),
+              );
+            }
+          }
+          if (entries.isNotEmpty) {
+            await _db.batch(
+              (b) => b.insertAll(
+                _db.customListItems,
+                entries,
+                mode: InsertMode.insertOrIgnore,
+              ),
+            );
+          }
+        }
       }
     });
 
@@ -232,6 +444,7 @@ class BackupService {
   static LibraryItemsCompanion _toCompanion(
     BackupItem i, {
     int? fallbackRuntime,
+    String? fallbackBackdrop,
   }) =>
       LibraryItemsCompanion.insert(
         tmdbId: i.tmdbId,
@@ -239,17 +452,26 @@ class BackupService {
         title: i.title,
         originalTitle: Value(i.originalTitle),
         posterPath: Value(i.posterPath),
+        backdropPath: Value(i.backdropPath ?? fallbackBackdrop),
         overview: Value(i.overview),
         releaseYear: Value(i.releaseYear),
         runtimeMinutes: Value(i.runtimeMinutes ?? fallbackRuntime),
         status: i.status,
+        isFavorite: Value(i.isFavorite),
+        rewatchCount: Value(i.rewatchCount),
         userRating: Value(i.userRating),
         note: Value(i.note),
         addedAt: i.addedAt,
         updatedAt: i.updatedAt,
         watchedAt: Value(i.watchedAt),
+        nextAirDate: Value(i.nextAirDate),
+        seriesStatus: Value(i.seriesStatus),
       );
 }
 
-final backupServiceProvider =
-    Provider<BackupService>((ref) => BackupService(ref.watch(appDatabaseProvider)));
+final backupServiceProvider = Provider<BackupService>(
+  (ref) => BackupService(
+    ref.watch(appDatabaseProvider),
+    ref.watch(autoBackupServiceProvider),
+  ),
+);

@@ -3,6 +3,8 @@ import '../../../core/l10n/app_language.dart';
 enum WatchStatus {
   planned('İzlenecek', 'Plan to Watch'),
   watching('İzliyorum', 'Watching'),
+  onHold('Beklemede', 'On Hold'),
+  dropped('Bıraktım', 'Dropped'),
   watched('İzledim', 'Watched');
 
   const WatchStatus(this.label, this.labelEn);

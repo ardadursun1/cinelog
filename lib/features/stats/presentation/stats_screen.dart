@@ -68,6 +68,30 @@ class StatsScreen extends ConsumerWidget {
                         '${stats.count(WatchStatus.planned, MediaType.tv)} TV shows',
                   ),
                 ),
+                if (stats.count(WatchStatus.onHold) > 0)
+                  _SummaryCard(
+                    icon: Icons.pause_circle_outline,
+                    title: lang.pick('Beklemede', 'On Hold'),
+                    value: '${stats.count(WatchStatus.onHold)}',
+                    subtitle: lang.pick(
+                      '${stats.count(WatchStatus.onHold, MediaType.movie)} film · '
+                          '${stats.count(WatchStatus.onHold, MediaType.tv)} dizi',
+                      '${stats.count(WatchStatus.onHold, MediaType.movie)} movies · '
+                          '${stats.count(WatchStatus.onHold, MediaType.tv)} TV shows',
+                    ),
+                  ),
+                if (stats.count(WatchStatus.dropped) > 0)
+                  _SummaryCard(
+                    icon: Icons.cancel_outlined,
+                    title: lang.pick('Bıraktım', 'Dropped'),
+                    value: '${stats.count(WatchStatus.dropped)}',
+                    subtitle: lang.pick(
+                      '${stats.count(WatchStatus.dropped, MediaType.movie)} film · '
+                          '${stats.count(WatchStatus.dropped, MediaType.tv)} dizi',
+                      '${stats.count(WatchStatus.dropped, MediaType.movie)} movies · '
+                          '${stats.count(WatchStatus.dropped, MediaType.tv)} TV shows',
+                    ),
+                  ),
                 _SummaryCard(
                   icon: Icons.tv_outlined,
                   title: lang.pick('İzlenen Bölüm', 'Watched Episodes'),

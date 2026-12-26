@@ -9,7 +9,6 @@ import 'package:movie_tracker/core/models/media_type.dart';
 import 'package:movie_tracker/core/models/title_summary.dart';
 import 'package:movie_tracker/core/network/tmdb_client.dart';
 import 'package:movie_tracker/core/network/tmdb_models.dart';
-import 'package:movie_tracker/core/settings/app_settings_providers.dart';
 import 'package:movie_tracker/features/backup/data/backup_codec.dart';
 import 'package:movie_tracker/features/backup/data/backup_service.dart';
 import 'package:movie_tracker/features/episodes/data/episode_dao.dart';
@@ -190,10 +189,6 @@ void main() {
     test('backup export excludes API key and round-trips favorites & notes',
         () async {
       await settingsDao.write(SettingKeys.tmdbApiKey, 'SECRET_KEY_VALUE');
-      await settingsDao.write(
-        SettingKeys.favoriteTitles,
-        serializeFavoriteTitleKeys([(tmdbId: 550, mediaType: MediaType.movie)]),
-      );
       const movie = TitleSummary(
         tmdbId: 550,
         mediaType: MediaType.movie,
@@ -202,7 +197,11 @@ void main() {
         posterPath: '/fight.jpg',
         genres: [Genre(18, 'Dram')],
       );
-      final id = await libraryDao.add(movie, WatchStatus.watched);
+      final id = await libraryDao.add(
+        movie,
+        WatchStatus.watched,
+        isFavorite: true,
+      );
       await libraryDao.setRating(id, 9);
       await libraryDao.setNote(id, 'Klasik');
 
@@ -219,10 +218,9 @@ void main() {
       expect(entries, hasLength(1));
       expect(entries.single.item.userRating, 9);
       expect(entries.single.item.note, 'Klasik');
+      expect(entries.single.item.isFavorite, isTrue);
 
-      final favRaw =
-          await SettingsDao(db2).watch(SettingKeys.favoriteTitles).first;
-      final favs = parseFavoriteTitleKeys(favRaw);
+      final favs = await LibraryDao(db2).watchFavoriteKeys().first;
       expect(favs, contains((tmdbId: 550, mediaType: MediaType.movie)));
 
       final filteredByQuery =
@@ -267,20 +265,16 @@ void main() {
         SeasonInfo(number: 1, episodeCount: 7, name: 'Sezon 1'),
       ]);
       await episodeDao.markAll(item.id);
-      await settingsDao.write(
-        SettingKeys.favoriteTitles,
-        serializeFavoriteTitleKeys([show.key]),
-      );
+      await libraryDao.setFavorite(show.key, isFavorite: true);
 
-      // 2nd click on ✓ (watched) -> removes from library and clears favorite
+      // 2nd click on ✓ (watched) -> removes from library (including isFavorite)
       final second =
           await service.toggleQuickStatus(show, WatchStatus.watched);
       expect(second.outcome, QuickStatusOutcome.removed);
       expect(second.removedSnapshot, isNotNull);
       expect(await libraryDao.findByKey(show.key), isNull);
-      final favAfterRemove =
-          await settingsDao.watch(SettingKeys.favoriteTitles).first;
-      expect(parseFavoriteTitleKeys(favAfterRemove), isEmpty);
+      final favAfterRemove = await libraryDao.watchFavoriteKeys().first;
+      expect(favAfterRemove, isEmpty);
 
       // Undo -> restores everything losslessly
       await service.restoreRemoved(second.removedSnapshot!);
@@ -288,10 +282,10 @@ void main() {
       expect(restored.item.status, WatchStatus.watched);
       expect(restored.item.userRating, 10);
       expect(restored.item.note, 'Başyapıt');
+      expect(restored.item.isFavorite, isTrue);
       expect(restored.watchedEpisodeCount, 7);
-      final favAfterRestore =
-          await settingsDao.watch(SettingKeys.favoriteTitles).first;
-      expect(parseFavoriteTitleKeys(favAfterRestore), contains(show.key));
+      final favAfterRestore = await libraryDao.watchFavoriteKeys().first;
+      expect(favAfterRestore, contains(show.key));
     });
 
     test(

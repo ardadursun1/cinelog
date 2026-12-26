@@ -7,12 +7,10 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:movie_tracker/core/database/app_database.dart';
-import 'package:movie_tracker/core/database/settings_dao.dart';
 import 'package:movie_tracker/core/database/tables.dart';
 import 'package:movie_tracker/core/models/media_type.dart';
 import 'package:movie_tracker/core/models/title_summary.dart';
 import 'package:movie_tracker/core/network/tmdb_client.dart';
-import 'package:movie_tracker/core/settings/app_settings_providers.dart';
 import 'package:movie_tracker/features/backup/data/letterboxd_codec.dart';
 import 'package:movie_tracker/features/backup/data/letterboxd_import_service.dart';
 import 'package:movie_tracker/features/library/data/library_dao.dart';
@@ -208,12 +206,10 @@ void main() {
   group('LetterboxdImportService end-to-end', () {
     late AppDatabase db;
     late LibraryDao libraryDao;
-    late SettingsDao settingsDao;
 
     setUp(() {
       db = AppDatabase(NativeDatabase.memory());
       libraryDao = LibraryDao(db);
-      settingsDao = SettingsDao(db);
     });
 
     tearDown(() async {
@@ -371,9 +367,9 @@ void main() {
       expect(dune.item.userRating, 9);
       expect(dune.item.note, 'IMAX salonunda izlendi'); // Existing note preserved
 
-      final favRaw = await settingsDao.watch(SettingKeys.favoriteTitles).first;
+      final favRaw = await libraryDao.watchFavoriteKeys().first;
       expect(
-        parseFavoriteTitleKeys(favRaw),
+        favRaw,
         contains((tmdbId: 129, mediaType: MediaType.movie)),
       );
 

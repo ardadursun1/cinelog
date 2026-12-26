@@ -53,8 +53,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       });
       return;
     }
-    await ref.read(settingsDaoProvider).write(
-          SettingKeys.tmdbApiKey,
+    await ref.read(storedApiKeyProvider.notifier).saveKey(
           trimmed.isEmpty ? null : trimmed,
         );
     if (!mounted) return;
@@ -87,9 +86,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final client = TmdbClient(trimmed, language: lang.tmdbLocale);
     try {
       await client.validateKey();
-      await ref
-          .read(settingsDaoProvider)
-          .write(SettingKeys.tmdbApiKey, trimmed);
+      await ref.read(storedApiKeyProvider.notifier).saveKey(trimmed);
       if (mounted) {
         setState(() {
           _keyFeedback = lang.pick(
@@ -609,8 +606,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(height: 6),
                       Text(
                         lang.pick(
-                          'Anahtar yalnızca yerel veritabanında saklanır; JSON yedeklerine ve loglara dahil edilmez.',
-                          'Your key is stored only in the local database; it is never included in JSON backups or logs.',
+                          'Anahtar yalnızca işletim sisteminin güvenli anahtar kasasında (DPAPI/Keychain) saklanır; SQLite, JSON yedekleri ve loglara dahil edilmez.',
+                          'Your key is stored only in the OS secure key store (DPAPI/Keychain); it is never included in SQLite, JSON backups, or logs.',
                         ),
                         style: textTheme.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,

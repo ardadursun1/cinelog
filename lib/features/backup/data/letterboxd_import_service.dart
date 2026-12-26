@@ -3,13 +3,11 @@ import 'package:drift/drift.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/database/app_database.dart';
-import '../../../core/database/settings_dao.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
 import '../../../core/network/tmdb_client.dart';
 import '../../../core/network/tmdb_models.dart';
 import '../../../core/network/tmdb_providers.dart';
-import '../../../core/settings/app_settings_providers.dart';
 import '../../library/domain/watch_status.dart';
 import 'letterboxd_codec.dart';
 
@@ -496,24 +494,12 @@ class LetterboxdImportService {
           (tmdbId: row.tmdbId, mediaType: row.mediaType): row,
       };
 
-      final favRow = await (_db.select(_db.appSettings)
-            ..where((t) => t.name.equals(SettingKeys.favoriteTitles)))
-          .getSingleOrNull();
-      final favorites = Set<TitleKey>.of(parseFavoriteTitleKeys(favRow?.value));
-      var favoritesChanged = false;
-
       final now = DateTime.now();
 
       for (final resolved in items) {
         final summary = resolved.summary;
         final entry = resolved.entry;
         final key = summary.key;
-
-        var favAddedForThis = false;
-        if (entry.isFavorite && favorites.add(key)) {
-          favoritesChanged = true;
-          favAddedForThis = true;
-        }
 
         final existing = existingByKey[key];
         if (existing == null) {
@@ -532,6 +518,7 @@ class LetterboxdImportService {
                   overview: Value(summary.overview),
                   releaseYear: Value(summary.releaseYear),
                   status: entry.status,
+                  isFavorite: Value(entry.isFavorite),
                   userRating: Value(entry.userRating),
                   note: Value(entry.note),
                   addedAt: addedAt,
@@ -564,6 +551,7 @@ class LetterboxdImportService {
                     seasonNumber: s.number,
                     episodeCount: s.episodeCount,
                     name: Value(s.name),
+                    airDate: Value(s.airDate),
                   ),
               ]);
               if (entry.status == WatchStatus.watched) {
@@ -594,6 +582,7 @@ class LetterboxdImportService {
               ? WatchStatus.watched
               : existing.status;
 
+          final mergedFavorite = existing.isFavorite || entry.isFavorite;
           final mergedRating = entry.userRating ?? existing.userRating;
           final mergedNote = entry.note ?? existing.note;
           final mergedWatchedAt = mergedStatus == WatchStatus.watched
@@ -601,6 +590,7 @@ class LetterboxdImportService {
               : existing.watchedAt;
 
           final hasChanges = mergedStatus != existing.status ||
+              mergedFavorite != existing.isFavorite ||
               mergedRating != existing.userRating ||
               mergedNote != existing.note ||
               mergedWatchedAt != existing.watchedAt;
@@ -611,6 +601,7 @@ class LetterboxdImportService {
                 .write(
               LibraryItemsCompanion(
                 status: Value(mergedStatus),
+                isFavorite: Value(mergedFavorite),
                 userRating: Value(mergedRating),
                 note: Value(mergedNote),
                 watchedAt: Value(mergedWatchedAt),
@@ -618,21 +609,10 @@ class LetterboxdImportService {
               ),
             );
             updated++;
-          } else if (favAddedForThis) {
-            updated++;
           } else {
             unchanged++;
           }
         }
-      }
-
-      if (favoritesChanged) {
-        await _db.into(_db.appSettings).insertOnConflictUpdate(
-              AppSettingsCompanion.insert(
-                name: SettingKeys.favoriteTitles,
-                value: serializeFavoriteTitleKeys(favorites),
-              ),
-            );
       }
     });
 

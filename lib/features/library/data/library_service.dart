@@ -1,11 +1,9 @@
 import 'package:drift/drift.dart';
 
 import '../../../core/database/app_database.dart';
-import '../../../core/database/settings_dao.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
 import '../../../core/network/tmdb_client.dart';
-import '../../../core/settings/app_settings_providers.dart';
 import '../../episodes/data/episode_dao.dart';
 import '../domain/watch_status.dart';
 import 'library_dao.dart';
@@ -59,8 +57,12 @@ class LibraryService {
   final EpisodeDao _episodes;
   final TmdbClient? Function() _client;
 
-  Future<AddResult> add(TitleSummary summary, WatchStatus status) async {
-    final id = await _library.add(summary, status);
+  Future<AddResult> add(
+    TitleSummary summary,
+    WatchStatus status, {
+    bool isFavorite = false,
+  }) async {
+    final id = await _library.add(summary, status, isFavorite: isFavorite);
     if (summary.mediaType != MediaType.tv) return AddResult(id);
     try {
       await refreshSeasons(id, summary.tmdbId);
@@ -110,8 +112,8 @@ class LibraryService {
     );
   }
 
-  /// Atomically removes an item (and its favorite flag, if set) while returning
-  /// a complete snapshot so the action can be undone without data loss.
+  /// Atomically removes an item while returning a complete snapshot so the
+  /// action can be undone without data loss.
   Future<RemovedLibrarySnapshot?> removeWithSnapshot(int itemId) =>
       _db.transaction(() async {
         final item = await _library.findById(itemId);
@@ -127,18 +129,8 @@ class LibraryService {
               ..where((t) => t.itemId.equals(itemId)))
             .get();
 
-        final key = (tmdbId: item.tmdbId, mediaType: item.mediaType);
-        final favRow = await (_db.select(_db.appSettings)
-              ..where((t) => t.name.equals(SettingKeys.favoriteTitles)))
-            .getSingleOrNull();
-        final favorites =
-            Set<TitleKey>.of(parseFavoriteTitleKeys(favRow?.value));
-        final wasFavorite = favorites.remove(key);
-
+        final wasFavorite = item.isFavorite;
         await _library.remove(itemId);
-        if (wasFavorite) {
-          await _writeFavorites(favorites);
-        }
 
         return RemovedLibrarySnapshot(
           item: item,
@@ -165,15 +157,20 @@ class LibraryService {
               title: Value(src.title),
               originalTitle: Value(src.originalTitle),
               posterPath: Value(src.posterPath),
+              backdropPath: Value(src.backdropPath),
               overview: Value(src.overview),
               releaseYear: Value(src.releaseYear),
               runtimeMinutes: Value(src.runtimeMinutes),
               status: Value(src.status),
+              isFavorite: Value(snapshot.wasFavorite || existing.isFavorite),
+              rewatchCount: Value(src.rewatchCount),
               userRating: Value(src.userRating),
               note: Value(src.note),
               addedAt: Value(src.addedAt),
               updatedAt: Value(DateTime.now()),
               watchedAt: Value(src.watchedAt),
+              nextAirDate: Value(src.nextAirDate),
+              seriesStatus: Value(src.seriesStatus),
             ),
           );
         } else {
@@ -184,15 +181,20 @@ class LibraryService {
                   title: src.title,
                   originalTitle: Value(src.originalTitle),
                   posterPath: Value(src.posterPath),
+                  backdropPath: Value(src.backdropPath),
                   overview: Value(src.overview),
                   releaseYear: Value(src.releaseYear),
                   runtimeMinutes: Value(src.runtimeMinutes),
                   status: src.status,
+                  isFavorite: Value(snapshot.wasFavorite),
+                  rewatchCount: Value(src.rewatchCount),
                   userRating: Value(src.userRating),
                   note: Value(src.note),
                   addedAt: src.addedAt,
                   updatedAt: src.updatedAt,
                   watchedAt: Value(src.watchedAt),
+                  nextAirDate: Value(src.nextAirDate),
+                  seriesStatus: Value(src.seriesStatus),
                 ),
               );
         }
@@ -220,6 +222,7 @@ class LibraryService {
                   seasonNumber: s.seasonNumber,
                   episodeCount: s.episodeCount,
                   name: Value(s.name),
+                  airDate: Value(s.airDate),
                 ),
             ]);
           }
@@ -239,33 +242,7 @@ class LibraryService {
             );
           }
         });
-
-        if (snapshot.wasFavorite) {
-          final favRow = await (_db.select(_db.appSettings)
-                ..where((t) => t.name.equals(SettingKeys.favoriteTitles)))
-              .getSingleOrNull();
-          final favorites =
-              Set<TitleKey>.of(parseFavoriteTitleKeys(favRow?.value));
-          if (favorites.add(key)) {
-            await _writeFavorites(favorites);
-          }
-        }
       });
-
-  Future<void> _writeFavorites(Set<TitleKey> favorites) async {
-    if (favorites.isEmpty) {
-      await (_db.delete(_db.appSettings)
-            ..where((t) => t.name.equals(SettingKeys.favoriteTitles)))
-          .go();
-      return;
-    }
-    await _db.into(_db.appSettings).insertOnConflictUpdate(
-          AppSettingsCompanion.insert(
-            name: SettingKeys.favoriteTitles,
-            value: serializeFavoriteTitleKeys(favorites),
-          ),
-        );
-  }
 
   /// Silently removes an auto-created `planned` entry when the user un-favorites
   /// a title right after favoriting it, provided no rating/note/episodes exist.

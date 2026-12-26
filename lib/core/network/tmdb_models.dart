@@ -184,6 +184,7 @@ class SeasonInfo {
     required this.number,
     required this.episodeCount,
     this.name = '',
+    this.airDate,
   });
 
   static const int maxSeasonNumber = 1000;
@@ -192,6 +193,7 @@ class SeasonInfo {
   final int number;
   final int episodeCount;
   final String name;
+  final String? airDate;
 
   /// Skips specials (season 0) and seasons without episodes.
   static SeasonInfo? tryParse(Object? json) {
@@ -200,10 +202,12 @@ class SeasonInfo {
     final count = json['episode_count'];
     if (number is! int || number < 1 || number > maxSeasonNumber) return null;
     if (count is! int || count < 1 || count > maxEpisodeCount) return null;
+    final rawAirDate = _clip(json['air_date'], 32);
     return SeasonInfo(
       number: number,
       episodeCount: count,
       name: _clip(json['name'], 200),
+      airDate: rawAirDate.isEmpty ? null : rawAirDate,
     );
   }
 

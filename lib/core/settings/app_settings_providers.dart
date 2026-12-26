@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,12 +9,55 @@ import '../l10n/app_language.dart';
 import '../models/content_category.dart';
 import '../models/media_type.dart';
 import '../models/title_summary.dart';
+import '../security/secure_key_store.dart';
 
 final settingsDaoProvider =
     Provider<SettingsDao>((ref) => SettingsDao(ref.watch(appDatabaseProvider)));
 
-final storedApiKeyProvider = StreamProvider<String?>(
-  (ref) => ref.watch(settingsDaoProvider).watch(SettingKeys.tmdbApiKey),
+final secureKeyStoreProvider = Provider<SecureKeyStore>(
+  (ref) => SecureKeyStore.platform(),
+);
+
+class StoredApiKeyNotifier extends AsyncNotifier<String?> {
+  @override
+  Future<String?> build() async {
+    final store = ref.watch(secureKeyStoreProvider);
+    final settingsDao = ref.watch(settingsDaoProvider);
+
+    final storedSecure = await store.readApiKey();
+    final legacyPlain = await settingsDao.watch(SettingKeys.tmdbApiKey).first;
+
+    if (legacyPlain != null && legacyPlain.trim().isNotEmpty) {
+      final trimmed = legacyPlain.trim();
+      final effective = (storedSecure != null && storedSecure.isNotEmpty)
+          ? storedSecure
+          : trimmed;
+      if (storedSecure == null || storedSecure.isEmpty) {
+        await store.writeApiKey(trimmed);
+      }
+      // Remove plaintext key from SQLite once safely migrated.
+      await settingsDao.write(SettingKeys.tmdbApiKey, null);
+      return effective;
+    }
+
+    return storedSecure;
+  }
+
+  Future<void> saveKey(String? value) async {
+    final trimmed = value?.trim();
+    final normalized = (trimmed == null || trimmed.isEmpty) ? null : trimmed;
+    final store = ref.read(secureKeyStoreProvider);
+    final settingsDao = ref.read(settingsDaoProvider);
+
+    await store.writeApiKey(normalized);
+    await settingsDao.write(SettingKeys.tmdbApiKey, null);
+    state = AsyncData(normalized);
+  }
+}
+
+final storedApiKeyProvider =
+    AsyncNotifierProvider<StoredApiKeyNotifier, String?>(
+  StoredApiKeyNotifier.new,
 );
 
 enum ApiKeySource { loading, settings, environment, none }
@@ -27,7 +71,7 @@ class ApiKeyState {
   bool get hasKey => key != null;
 }
 
-/// Priority: key saved in Settings > dev key from env.json > none.
+/// Priority: key saved in Settings (OS key store) > dev key from env.json > none.
 final apiKeyProvider = Provider<ApiKeyState>((ref) {
   final stored = ref.watch(storedApiKeyProvider);
   if (!stored.hasValue && stored.isLoading) {
@@ -94,21 +138,33 @@ Set<TitleKey> parseFavoriteTitleKeys(String? raw) {
 String serializeFavoriteTitleKeys(Iterable<TitleKey> keys) =>
     keys.map(encodeTitleKey).join(',');
 
-final favoriteTitlesProvider = StreamProvider<Set<TitleKey>>((ref) => ref
-    .watch(settingsDaoProvider)
-    .watch(SettingKeys.favoriteTitles)
-    .map(parseFavoriteTitleKeys));
+/// Live set of favorite titles backed directly by `library_items.is_favorite`.
+final favoriteTitlesProvider = StreamProvider<Set<TitleKey>>((ref) {
+  final db = ref.watch(appDatabaseProvider);
+  final query = db.select(db.libraryItems)
+    ..where((t) => t.isFavorite.equals(true));
+  return query.watch().map((rows) => {
+        for (final r in rows) (tmdbId: r.tmdbId, mediaType: r.mediaType),
+      });
+});
 
+/// Toggles `is_favorite` on an existing library entry.
+/// Returns the new favorite state (`true` if now favorite or if the entry does
+/// not exist yet so callers can insert it with `isFavorite: true`).
 Future<bool> toggleFavoriteTitle(WidgetRef ref, TitleKey key) async {
-  final current = Set<TitleKey>.of(
-    ref.read(favoriteTitlesProvider).value ?? const <TitleKey>{},
+  final db = ref.read(appDatabaseProvider);
+  final row = await (db.select(db.libraryItems)
+        ..where((t) =>
+            t.tmdbId.equals(key.tmdbId) &
+            t.mediaType.equalsValue(key.mediaType)))
+      .getSingleOrNull();
+  if (row == null) return true;
+  final next = !row.isFavorite;
+  await (db.update(db.libraryItems)..where((t) => t.id.equals(row.id))).write(
+    LibraryItemsCompanion(
+      isFavorite: Value(next),
+      updatedAt: Value(DateTime.now()),
+    ),
   );
-  final added = current.add(key);
-  if (!added) current.remove(key);
-  await ref.read(settingsDaoProvider).write(
-        SettingKeys.favoriteTitles,
-        current.isEmpty ? null : serializeFavoriteTitleKeys(current),
-      );
-  return added;
+  return next;
 }
-

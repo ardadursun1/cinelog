@@ -433,23 +433,30 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
                                     ),
                                     selected: isFavorite,
                                     onSelected: (_) async {
-                                      final wasNullItem = item == null;
-                                      final shouldUndoAutoAdd =
-                                          _autoAddedByFavorite &&
-                                              item != null &&
-                                              item.status ==
-                                                  WatchStatus.planned &&
-                                              item.userRating == null;
-                                      final added = await toggleFavoriteTitle(
-                                        ref,
-                                        summary.key,
-                                      );
-                                      if (added && wasNullItem) {
+                                      if (item == null) {
                                         _autoAddedByFavorite = true;
                                         await ref
                                             .read(libraryServiceProvider)
-                                            .add(summary, WatchStatus.planned);
-                                      } else if (!added && shouldUndoAutoAdd) {
+                                            .add(
+                                              summary,
+                                              WatchStatus.planned,
+                                              isFavorite: true,
+                                            );
+                                        return;
+                                      }
+                                      final shouldUndoAutoAdd =
+                                          _autoAddedByFavorite &&
+                                              item.status ==
+                                                  WatchStatus.planned &&
+                                              item.userRating == null;
+                                      final nextFav = !item.isFavorite;
+                                      await ref
+                                          .read(libraryDaoProvider)
+                                          .setFavorite(
+                                            summary.key,
+                                            isFavorite: nextFav,
+                                          );
+                                      if (!nextFav && shouldUndoAutoAdd) {
                                         _autoAddedByFavorite = false;
                                         await ref
                                             .read(libraryServiceProvider)
@@ -595,20 +602,22 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       );
     }
 
-    return SegmentedButton<WatchStatus>(
-      segments: [
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
         for (final status in WatchStatus.values)
-          ButtonSegment<WatchStatus>(
-            value: status,
-            icon: Icon(status.icon),
+          ChoiceChip(
+            avatar: Icon(status.icon, size: 18),
             label: Text(status.labelFor(lang)),
+            selected: item.status == status,
+            onSelected: (selected) {
+              if (!selected || item.status == status) return;
+              _autoAddedByFavorite = false;
+              dao.setStatus(item.id, status);
+            },
           ),
       ],
-      selected: {item.status},
-      onSelectionChanged: (selection) {
-        _autoAddedByFavorite = false;
-        dao.setStatus(item.id, selection.first);
-      },
     );
   }
 

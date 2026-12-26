@@ -47,7 +47,11 @@ class LibraryEntry {
   /// (never skipping gaps between watched seasons/episodes), or `null` if it
   /// is a movie or already completed.
   (int season, int episode)? get nextEpisode {
-    if (!isTv || item.status == WatchStatus.watched) return null;
+    if (!isTv ||
+        item.status == WatchStatus.watched ||
+        item.status == WatchStatus.dropped) {
+      return null;
+    }
     if (totalEpisodeCount > 0 && watchedEpisodeCount >= totalEpisodeCount) {
       return null;
     }
