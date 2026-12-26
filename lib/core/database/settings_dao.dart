@@ -6,6 +6,7 @@ abstract final class SettingKeys {
   static const excludedCategories = 'excluded_categories';
   static const language = 'language';
   static const favoriteTitles = 'favorite_titles';
+  static const watchRegion = 'watch_region';
 }
 
 class SettingsDao {

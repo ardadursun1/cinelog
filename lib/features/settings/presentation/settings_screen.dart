@@ -9,11 +9,13 @@ import '../../../core/database/settings_dao.dart';
 import '../../../core/l10n/app_language.dart';
 import '../../../core/network/tmdb_client.dart';
 import '../../../core/settings/app_settings_providers.dart';
+import '../../../core/widgets/cached_tmdb_image.dart';
 import '../../backup/data/backup_codec.dart';
 import '../../backup/data/backup_service.dart';
 import '../../backup/data/letterboxd_codec.dart';
 import '../../backup/data/letterboxd_import_service.dart';
 import '../../backup/data/zip_archive_reader.dart';
+import '../../library/data/metadata_refresh_service.dart';
 import '../../library/presentation/library_providers.dart';
 
 const String kTmdbAttributionText =
@@ -31,9 +33,158 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _obscure = true;
   bool _testing = false;
   bool _importingLetterboxd = false;
+  bool _refreshingMetadata = false;
+  bool _clearingCache = false;
   bool _initializedFromStore = false;
   String? _keyFeedback;
   bool _keyFeedbackIsError = false;
+  ({int fileCount, int totalBytes})? _cacheStats;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCacheStats();
+  }
+
+  Future<void> _loadCacheStats() async {
+    final stats = await TmdbImageCache.getCacheStats();
+    if (mounted) {
+      setState(() => _cacheStats = stats);
+    }
+  }
+
+  Future<void> _clearImageCache(AppLanguage lang) async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      final deleted = await TmdbImageCache.clearCache();
+      await _loadCacheStats();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              lang.pick(
+                '$deleted önbellek görseli temizlendi.',
+                '$deleted cached images cleared.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
+
+  Future<void> _refreshLibraryMetadata(AppLanguage lang) async {
+    if (_refreshingMetadata) return;
+    if (!ref.read(apiKeyProvider).hasKey) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            lang.pick(
+              'Kütüphane meta verilerini yenilemek için önce geçerli bir TMDB API anahtarı kaydedin.',
+              'Please save a valid TMDB API key first to refresh library metadata.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _refreshingMetadata = true);
+    final cancelToken = CancelToken();
+    final progressNotifier = ValueNotifier<_LetterboxdProgressState>(
+      const _LetterboxdProgressState(processed: 0, total: 0, currentTitle: ''),
+    );
+    BuildContext? dialogContext;
+    var dialogShown = false;
+
+    try {
+      dialogShown = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return _LetterboxdProgressDialog(
+            lang: lang,
+            titleTr: 'Meta Veriler Yenileniyor',
+            titleEn: 'Refreshing Metadata',
+            subtitleTr: 'Kütüphane kayıtları TMDB\'den güncelleniyor...',
+            subtitleEn: 'Updating library entries from TMDB...',
+            progress: progressNotifier,
+            onCancel: () {
+              if (!cancelToken.isCancelled) cancelToken.cancel();
+            },
+          );
+        },
+      );
+
+      final result =
+          await ref.read(metadataRefreshServiceProvider).refreshAll(
+                cancelToken: cancelToken,
+                onProgress: (processed, total, title) {
+                  progressNotifier.value = _LetterboxdProgressState(
+                    processed: processed,
+                    total: total,
+                    currentTitle: title,
+                  );
+                },
+              );
+
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+
+      if (mounted) {
+        final failedSuffix = result.failed > 0
+            ? lang.pick(
+                ' (${result.failed} başarısız)',
+                ' (${result.failed} failed)',
+              )
+            : '';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result.total == 0
+                  ? lang.pick(
+                      'Yenilenecek kayıt bulunamadı.',
+                      'No library entries to refresh.',
+                    )
+                  : lang.pick(
+                      '${result.updated}/${result.total} kayıt güncellendi$failedSuffix.',
+                      '${result.updated}/${result.total} entries updated$failedSuffix.',
+                    ),
+            ),
+          ),
+        );
+      }
+    } on TmdbException catch (e) {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.userMessageForLang(lang))),
+        );
+      }
+    } finally {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+      }
+      progressNotifier.dispose();
+      if (mounted) setState(() => _refreshingMetadata = false);
+    }
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
 
   @override
   void dispose() {
@@ -574,6 +725,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final storedKeyAsync = ref.watch(storedApiKeyProvider);
     final apiKeyState = ref.watch(apiKeyProvider);
     final themeMode = ref.watch(themeModeProvider).value ?? ThemeMode.system;
+    final watchRegion = ref.watch(currentWatchRegionProvider);
     final lang = ref.watch(currentLanguageProvider);
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -782,6 +934,106 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               );
                         },
                       ),
+                      const SizedBox(height: 18),
+                      Text(
+                        lang.pick(
+                          'İzleme Bölgesi (Platformlar)',
+                          'Watch Region (Providers)',
+                        ),
+                        style: textTheme.labelLarge?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      DropdownButtonFormField<String>(
+                        initialValue: watchRegion,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          prefixIcon: Icon(Icons.public_outlined),
+                        ),
+                        items: [
+                          for (final region in kWatchRegions)
+                            DropdownMenuItem<String>(
+                              value: region.code,
+                              child: Text(
+                                lang.pick(region.labelTr, region.labelEn),
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) {
+                          if (value == null) return;
+                          ref.read(settingsDaoProvider).write(
+                                SettingKeys.watchRegion,
+                                value,
+                              );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        lang.pick(
+                          'Önbellek ve Meta Veriler',
+                          'Cache & Metadata',
+                        ),
+                        style: textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _cacheStats == null
+                            ? lang.pick(
+                                'Afiş önbelleği hesaplanıyor...',
+                                'Calculating image cache size...',
+                              )
+                            : lang.pick(
+                                'Yerel görsel önbelleği: ${_cacheStats!.fileCount} dosya · ${_formatBytes(_cacheStats!.totalBytes)}',
+                                'Local image cache: ${_cacheStats!.fileCount} files · ${_formatBytes(_cacheStats!.totalBytes)}',
+                              ),
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _clearingCache
+                                ? null
+                                : () => _clearImageCache(lang),
+                            icon: const Icon(Icons.cleaning_services_outlined),
+                            label: Text(
+                              lang.pick(
+                                'Görsel Önbelleğini Temizle',
+                                'Clear Image Cache',
+                              ),
+                            ),
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: _refreshingMetadata
+                                ? null
+                                : () => _refreshLibraryMetadata(lang),
+                            icon: const Icon(Icons.sync_outlined),
+                            label: Text(
+                              lang.pick(
+                                'Kütüphane Meta Verilerini Yenile',
+                                'Refresh Library Metadata',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -937,11 +1189,19 @@ class _LetterboxdProgressDialog extends StatefulWidget {
     required this.lang,
     required this.progress,
     required this.onCancel,
+    this.titleTr = 'Letterboxd İçe Aktarılıyor',
+    this.titleEn = 'Importing from Letterboxd',
+    this.subtitleTr = 'Filmler TMDB üzerinden eşleştiriliyor...',
+    this.subtitleEn = 'Matching films on TMDB...',
   });
 
   final AppLanguage lang;
   final ValueNotifier<_LetterboxdProgressState> progress;
   final VoidCallback onCancel;
+  final String titleTr;
+  final String titleEn;
+  final String subtitleTr;
+  final String subtitleEn;
 
   @override
   State<_LetterboxdProgressDialog> createState() =>
@@ -959,10 +1219,7 @@ class _LetterboxdProgressDialogState extends State<_LetterboxdProgressDialog> {
       canPop: false,
       child: AlertDialog(
         title: Text(
-          widget.lang.pick(
-            'Letterboxd İçe Aktarılıyor',
-            'Importing from Letterboxd',
-          ),
+          widget.lang.pick(widget.titleTr, widget.titleEn),
         ),
         content: SizedBox(
           width: 380,
@@ -976,10 +1233,7 @@ class _LetterboxdProgressDialogState extends State<_LetterboxdProgressDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    widget.lang.pick(
-                      'Filmler TMDB üzerinden eşleştiriliyor...',
-                      'Matching films on TMDB...',
-                    ),
+                    widget.lang.pick(widget.subtitleTr, widget.subtitleEn),
                     style: textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 14),

@@ -1,6 +1,7 @@
 import '../../../core/l10n/app_language.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
+import '../../../core/utils/tr_normalize.dart';
 import 'library_entry.dart';
 import 'watch_status.dart';
 
@@ -56,7 +57,7 @@ class LibraryFilter {
     List<LibraryEntry> entries, {
     Set<TitleKey> favorites = const {},
   }) {
-    final normalizedQuery = searchQuery.trim().toLowerCase();
+    final normalizedQuery = normalizeSearchText(searchQuery);
     final result = entries
         .where((e) => status == null || e.item.status == status)
         .where((e) => mediaType == null || e.item.mediaType == mediaType)
@@ -74,12 +75,18 @@ class LibraryFilter {
   static bool _matchesQuery(LibraryEntry entry, String query) {
     if (query.isEmpty) return true;
     final item = entry.item;
-    if (item.title.toLowerCase().contains(query)) return true;
-    if (item.originalTitle.toLowerCase().contains(query)) return true;
+    if (normalizeSearchText(item.title).contains(query)) return true;
+    if (normalizeSearchText(item.originalTitle).contains(query)) return true;
     final note = item.note;
-    if (note != null && note.toLowerCase().contains(query)) return true;
+    if (note != null && normalizeSearchText(note).contains(query)) return true;
     for (final g in entry.genres) {
-      if (g.name.toLowerCase().contains(query)) return true;
+      if (normalizeSearchText(g.name).contains(query)) return true;
+      if (normalizeSearchText(g.labelFor(AppLanguage.tr)).contains(query)) {
+        return true;
+      }
+      if (normalizeSearchText(g.labelFor(AppLanguage.en)).contains(query)) {
+        return true;
+      }
     }
     return false;
   }

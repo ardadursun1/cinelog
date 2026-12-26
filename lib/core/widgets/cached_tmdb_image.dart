@@ -15,7 +15,9 @@ abstract final class TmdbImageCache {
   static const int _maxCacheFiles = 900;
   static const int _maxCacheBytes = 150 * 1024 * 1024;
   static const int _maxSingleImageBytes = 8 * 1024 * 1024;
-  static final RegExp _safeSizePattern = RegExp(r'^(w92|w185|w342|w500)$');
+  static const Duration _touchCooldown = Duration(hours: 1);
+  static final RegExp _safeSizePattern =
+      RegExp(r'^(w92|w185|w342|w500|w780|w1280)$');
 
   static final Dio _dio = Dio(
     BaseOptions(
@@ -25,13 +27,26 @@ abstract final class TmdbImageCache {
     ),
   );
 
+  /// Optional test override for isolating cache operations to a temp folder.
+  static Future<Directory> Function()? cacheDirResolverOverride;
+
   static Future<Directory?>? _cacheDirFuture;
   static final Map<String, Future<File?>> _inFlight = {};
+  static final Map<String, DateTime> _lastTouched = {};
   static bool _prunedThisSession = false;
+
+  static void resetForTesting() {
+    _cacheDirFuture = null;
+    _inFlight.clear();
+    _lastTouched.clear();
+    _prunedThisSession = false;
+  }
+
+  static bool isAllowedSize(String size) => _safeSizePattern.hasMatch(size);
 
   static Future<File?> resolve(String rawPath, {String size = 'w342'}) async {
     final safePath = sanitizePosterPath(rawPath);
-    if (safePath == null || !_safeSizePattern.hasMatch(size)) return null;
+    if (safePath == null || !isAllowedSize(size)) return null;
 
     final dir = await _getCacheDir();
     if (dir == null) return null;
@@ -42,6 +57,7 @@ abstract final class TmdbImageCache {
 
     try {
       if (await file.exists() && await file.length() > 0) {
+        _touchForLru(fileName, file);
         return file;
       }
     } catch (_) {
@@ -56,7 +72,64 @@ abstract final class TmdbImageCache {
     );
   }
 
+  /// Returns current cached image file count and total size in bytes.
+  static Future<({int fileCount, int totalBytes})> getCacheStats() async {
+    final dir = await _getCacheDir();
+    if (dir == null) return (fileCount: 0, totalBytes: 0);
+    var count = 0;
+    var bytes = 0;
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        if (entity.path.endsWith('.tmp')) continue;
+        final stat = await entity.stat();
+        count++;
+        bytes += stat.size;
+      }
+    } catch (_) {}
+    return (fileCount: count, totalBytes: bytes);
+  }
+
+  /// Deletes all cached image files and resets LRU touch timestamps.
+  /// Returns the number of deleted files.
+  static Future<int> clearCache() async {
+    final dir = await _getCacheDir();
+    if (dir == null) return 0;
+    var deleted = 0;
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        try {
+          await entity.delete();
+          if (!entity.path.endsWith('.tmp')) deleted++;
+        } catch (_) {}
+      }
+    } catch (_) {}
+    _lastTouched.clear();
+    return deleted;
+  }
+
+  static void _touchForLru(String fileName, File file) {
+    final now = DateTime.now();
+    final last = _lastTouched[fileName];
+    if (last != null && now.difference(last) < _touchCooldown) return;
+    _lastTouched[fileName] = now;
+    unawaited(file.setLastModified(now).catchError((_) {}));
+  }
+
   static Future<Directory?> _getCacheDir() {
+    final override = cacheDirResolverOverride;
+    if (override != null) {
+      return () async {
+        try {
+          final dir = await override();
+          await dir.create(recursive: true);
+          return dir;
+        } catch (_) {
+          return null;
+        }
+      }();
+    }
     return _cacheDirFuture ??= () async {
       try {
         final base = await AppDatabase.dataDirectory();

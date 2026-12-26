@@ -101,6 +101,32 @@ final currentLanguageProvider = Provider<AppLanguage>(
   (ref) => ref.watch(appLanguageProvider).value ?? AppLanguage.tr,
 );
 
+const List<({String code, String labelTr, String labelEn})> kWatchRegions = [
+  (code: 'TR', labelTr: 'Türkiye (TR)', labelEn: 'Turkey (TR)'),
+  (code: 'US', labelTr: 'ABD (US)', labelEn: 'United States (US)'),
+  (code: 'GB', labelTr: 'Birleşik Krallık (GB)', labelEn: 'United Kingdom (GB)'),
+  (code: 'DE', labelTr: 'Almanya (DE)', labelEn: 'Germany (DE)'),
+  (code: 'FR', labelTr: 'Fransa (FR)', labelEn: 'France (FR)'),
+  (code: 'JP', labelTr: 'Japonya (JP)', labelEn: 'Japan (JP)'),
+  (code: 'KR', labelTr: 'Güney Kore (KR)', labelEn: 'South Korea (KR)'),
+  (code: 'CA', labelTr: 'Kanada (CA)', labelEn: 'Canada (CA)'),
+  (code: 'NL', labelTr: 'Hollanda (NL)', labelEn: 'Netherlands (NL)'),
+];
+
+final Set<String> _kValidWatchRegionCodes = {
+  for (final r in kWatchRegions) r.code,
+};
+
+final watchRegionProvider = StreamProvider<String>((ref) => ref
+    .watch(settingsDaoProvider)
+    .watch(SettingKeys.watchRegion)
+    .map((raw) =>
+        (raw != null && _kValidWatchRegionCodes.contains(raw)) ? raw : 'TR'));
+
+final currentWatchRegionProvider = Provider<String>(
+  (ref) => ref.watch(watchRegionProvider).value ?? 'TR',
+);
+
 /// Persisted set of category keys (e.g. `'anime'`) that the user chose to hide.
 final excludedCategoriesProvider = StreamProvider<Set<String>>((ref) => ref
     .watch(settingsDaoProvider)

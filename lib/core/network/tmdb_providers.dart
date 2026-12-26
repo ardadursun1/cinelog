@@ -39,7 +39,12 @@ final richTitleDetailsProvider =
   if (client == null) return null;
   final excluded =
       ref.watch(excludedCategoriesProvider).value ?? const <String>{};
-  return client.fetchRichDetails(key, excludedCategoryKeys: excluded);
+  final region = ref.watch(currentWatchRegionProvider);
+  return client.fetchRichDetails(
+    key,
+    excludedCategoryKeys: excluded,
+    watchRegion: region,
+  );
 });
 
 final personDetailsProvider =

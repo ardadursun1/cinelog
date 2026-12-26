@@ -1,3 +1,6 @@
+import 'dart:io' show HttpDate;
+import 'dart:math' as math;
+
 import 'package:dio/dio.dart';
 
 import '../l10n/app_language.dart';
@@ -80,8 +83,16 @@ String userMessageFor(Object error, [AppLanguage lang = AppLanguage.tr]) =>
           );
 
 class TmdbClient {
-  TmdbClient(String apiKey, {String language = 'tr-TR', Dio? dio})
-      : _dio = dio ?? Dio() {
+  TmdbClient(
+    String apiKey, {
+    String language = 'tr-TR',
+    Dio? dio,
+    this.maxRetries = 2,
+    Future<void> Function(Duration)? delay,
+    math.Random? random,
+  })  : _dio = dio ?? Dio(),
+        _delay = delay ?? Future<void>.delayed,
+        _random = random ?? math.Random() {
     final key = apiKey.trim();
     final bearer = isReadAccessToken(key);
     _dio.options = BaseOptions(
@@ -104,9 +115,15 @@ class TmdbClient {
   static const Duration _timeout = Duration(seconds: 15);
   static const int maxQueryLength = 200;
   static const int _maxKeyLength = 1024;
+  static const int _minRetryAfterMs = 250;
+  static const int _maxRetryAfterMs = 10000;
+  static const int _maxBackoffMs = 5000;
   static final RegExp _keyPattern = RegExp(r'^[A-Za-z0-9._\-]+$');
 
   final Dio _dio;
+  final int maxRetries;
+  final Future<void> Function(Duration) _delay;
+  final math.Random _random;
 
   /// TMDB accepts either a v3 "API Key" or a v4 "Read Access Token" (JWT).
   static bool isReadAccessToken(String key) =>
@@ -338,6 +355,7 @@ class TmdbClient {
   Future<RichTitleDetails> fetchRichDetails(
     TitleKey key, {
     Set<String> excludedCategoryKeys = const {},
+    String watchRegion = 'TR',
   }) async {
     final json = await _get(
       '${key.mediaType.name}/${key.tmdbId}',
@@ -347,7 +365,18 @@ class TmdbClient {
         'include_video_language': 'tr,en,null',
       },
     );
-    final parsed = RichTitleDetails.fromJson(json, mediaType: key.mediaType);
+    final preferredRegions = <String>{
+      watchRegion.trim().toUpperCase(),
+      'TR',
+      'US',
+      'GB',
+      'DE',
+    }.where((c) => c.length == 2).toList();
+    final parsed = RichTitleDetails.fromJson(
+      json,
+      mediaType: key.mediaType,
+      preferredRegions: preferredRegions,
+    );
     if (excludedCategoryKeys.isEmpty) return parsed;
     return RichTitleDetails(
       runtimeMinutes: parsed.runtimeMinutes,
@@ -361,6 +390,18 @@ class TmdbClient {
       ),
       watchProviders: parsed.watchProviders,
     );
+  }
+
+  Future<TitleMetadataSnapshot> fetchFullMetadata(
+    TitleKey key, {
+    CancelToken? cancelToken,
+  }) async {
+    final json = await _get(
+      '${key.mediaType.name}/${key.tmdbId}',
+      query: const {'append_to_response': 'credits'},
+      cancelToken: cancelToken,
+    );
+    return TitleMetadataSnapshot.fromJson(json, mediaType: key.mediaType);
   }
 
   Future<PersonDetails> fetchPersonDetails(
@@ -397,17 +438,80 @@ class TmdbClient {
     Map<String, dynamic>? query,
     CancelToken? cancelToken,
   }) async {
-    try {
-      final response = await _dio.get<Object?>(
-        path,
-        queryParameters: query,
-        cancelToken: cancelToken,
+    for (var attempt = 0;; attempt++) {
+      if (cancelToken?.isCancelled ?? false) {
+        throw const TmdbException(TmdbErrorKind.cancelled);
+      }
+      try {
+        final response = await _dio.get<Object?>(
+          path,
+          queryParameters: query,
+          cancelToken: cancelToken,
+        );
+        final data = response.data;
+        if (data is Map<String, dynamic>) return data;
+        throw const TmdbException(TmdbErrorKind.invalidResponse);
+      } on DioException catch (e) {
+        final wait = attempt < maxRetries ? _retryDelayFor(e, attempt) : null;
+        if (wait == null) {
+          throw _mapError(e);
+        }
+        await _delay(wait);
+        if (cancelToken?.isCancelled ?? false) {
+          throw const TmdbException(TmdbErrorKind.cancelled);
+        }
+      }
+    }
+  }
+
+  Duration? _retryDelayFor(DioException e, int attempt) {
+    if (e.type == DioExceptionType.badResponse) {
+      final status = e.response?.statusCode;
+      if (status == 429) {
+        final retryAfter = e.response?.headers.value('retry-after');
+        final parsedMs = _parseRetryAfterMs(retryAfter);
+        final fallbackMs = 800 * (attempt + 1);
+        final clamped = (parsedMs ?? fallbackMs)
+            .clamp(_minRetryAfterMs, _maxRetryAfterMs);
+        return Duration(milliseconds: clamped);
+      }
+      if (status == 502 || status == 503 || status == 504) {
+        final baseMs = 500 * (1 << attempt);
+        final jitterMs = _random.nextInt(251);
+        return Duration(
+          milliseconds: (baseMs + jitterMs).clamp(0, _maxBackoffMs),
+        );
+      }
+      return null;
+    }
+
+    if (e.type == DioExceptionType.connectionTimeout ||
+        e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.connectionError) {
+      final baseMs = 500 * (1 << attempt);
+      final jitterMs = _random.nextInt(251);
+      return Duration(
+        milliseconds: (baseMs + jitterMs).clamp(0, _maxBackoffMs),
       );
-      final data = response.data;
-      if (data is Map<String, dynamic>) return data;
-      throw const TmdbException(TmdbErrorKind.invalidResponse);
-    } on DioException catch (e) {
-      throw _mapError(e);
+    }
+
+    return null;
+  }
+
+  static int? _parseRetryAfterMs(String? header) {
+    if (header == null) return null;
+    final trimmed = header.trim();
+    if (trimmed.isEmpty) return null;
+    final seconds = int.tryParse(trimmed);
+    if (seconds != null && seconds >= 0) {
+      return seconds * 1000;
+    }
+    try {
+      final date = HttpDate.parse(trimmed);
+      final diffMs = date.difference(DateTime.now().toUtc()).inMilliseconds;
+      return diffMs > 0 ? diffMs : _minRetryAfterMs;
+    } catch (_) {
+      return null;
     }
   }
 

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import '../../../core/database/tables.dart';
 import '../../../core/l10n/app_language.dart';
 import '../../../core/network/tmdb_models.dart';
+import '../../../core/utils/tr_normalize.dart';
 import '../../library/domain/watch_status.dart';
 import 'zip_archive_reader.dart';
 
@@ -428,12 +429,7 @@ abstract final class LetterboxdCodec {
   static String _normalizeHeader(String raw) =>
       raw.trim().toLowerCase().replaceAll(RegExp(r'[\s_\-]+'), '');
 
-  static String normalizeLookupTitle(String title) => title
-      .trim()
-      .toLowerCase()
-      .replaceAll('&', ' and ')
-      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-      .trim();
+  static String normalizeLookupTitle(String title) => normalizeTitleKey(title);
 
   static String _clipText(String value, int maxLength) {
     final trimmed = value.trim();

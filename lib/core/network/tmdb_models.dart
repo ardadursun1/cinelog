@@ -410,6 +410,7 @@ class RichTitleDetails {
   factory RichTitleDetails.fromJson(
     Map<String, dynamic> json, {
     required MediaType mediaType,
+    List<String> preferredRegions = const ['TR', 'US', 'GB', 'DE'],
   }) {
     final isMovie = mediaType == MediaType.movie;
 
@@ -557,7 +558,194 @@ class RichTitleDetails {
       cast: castList,
       youtubeTrailerKey: trailerKey,
       recommendations: recs,
-      watchProviders: WatchProvidersInfo.fromJson(json['watch/providers']),
+      watchProviders: WatchProvidersInfo.fromJson(
+        json['watch/providers'],
+        preferredRegions: preferredRegions,
+      ),
+    );
+  }
+}
+
+typedef MetadataPerson = ({
+  int personId,
+  String name,
+  String role,
+  String? profilePath,
+});
+
+/// Snapshot of localizable TMDB metadata used by [MetadataRefreshService]
+/// to refresh library entries without touching user ratings, notes, or status.
+class TitleMetadataSnapshot {
+  const TitleMetadataSnapshot({
+    required this.title,
+    this.originalTitle = '',
+    this.posterPath,
+    this.backdropPath,
+    this.overview = '',
+    this.releaseYear,
+    this.runtimeMinutes,
+    this.seriesStatus,
+    this.nextAirDate,
+    this.genres = const [],
+    this.seasons = const [],
+    this.people = const [],
+  });
+
+  final String title;
+  final String originalTitle;
+  final String? posterPath;
+  final String? backdropPath;
+  final String overview;
+  final int? releaseYear;
+  final int? runtimeMinutes;
+  final String? seriesStatus;
+  final DateTime? nextAirDate;
+  final List<Genre> genres;
+  final List<SeasonInfo> seasons;
+  final List<MetadataPerson> people;
+
+  factory TitleMetadataSnapshot.fromJson(
+    Map<String, dynamic> json, {
+    required MediaType mediaType,
+  }) {
+    final isMovie = mediaType == MediaType.movie;
+    final title = _clip(json[isMovie ? 'title' : 'name'], _maxTitleLength);
+    final originalTitle = _clip(
+      json[isMovie ? 'original_title' : 'original_name'],
+      _maxTitleLength,
+    );
+    final posterPath = sanitizePosterPath(json['poster_path']);
+    final backdropPath = sanitizePosterPath(json['backdrop_path']);
+    final overview = _clip(json['overview'], _maxOverviewLength);
+    final releaseYear =
+        parseYear(json[isMovie ? 'release_date' : 'first_air_date']);
+
+    int? runtime;
+    if (isMovie) {
+      final rawRuntime = json['runtime'];
+      if (rawRuntime is int && rawRuntime > 0 && rawRuntime < 1500) {
+        runtime = rawRuntime;
+      }
+    } else {
+      final runTimes = json['episode_run_time'];
+      if (runTimes is List) {
+        runtime = runTimes
+            .whereType<int>()
+            .where((r) => r > 0 && r < 600)
+            .firstOrNull;
+      }
+      if (runtime == null) {
+        final lastEp = json['last_episode_to_air'];
+        if (lastEp is Map<String, dynamic>) {
+          final r = lastEp['runtime'];
+          if (r is int && r > 0 && r < 600) runtime = r;
+        }
+      }
+    }
+
+    final rawStatus = _clip(json['status'], 60);
+    DateTime? nextAirDate;
+    if (!isMovie) {
+      final nextEp = json['next_episode_to_air'];
+      if (nextEp is Map<String, dynamic>) {
+        final rawAir = nextEp['air_date'];
+        if (rawAir is String && rawAir.isNotEmpty) {
+          nextAirDate = DateTime.tryParse(rawAir);
+        }
+      }
+    }
+
+    final genres = parseGenreList(json);
+    final seasons = isMovie ? const <SeasonInfo>[] : SeasonInfo.listFromTvDetails(json);
+
+    final people = <MetadataPerson>[];
+    final seenPeople = <(int, String)>{};
+
+    if (!isMovie) {
+      final createdBy = json['created_by'];
+      if (createdBy is List) {
+        for (final entry in createdBy) {
+          if (entry is! Map<String, dynamic>) continue;
+          final id = entry['id'];
+          final name = _clip(entry['name'], 120);
+          if (id is int &&
+              id > 0 &&
+              name.isNotEmpty &&
+              seenPeople.add((id, 'Creator'))) {
+            people.add((
+              personId: id,
+              name: name,
+              role: 'Creator',
+              profilePath: sanitizePosterPath(entry['profile_path']),
+            ));
+          }
+        }
+      }
+    }
+
+    final credits = json['credits'];
+    if (credits is Map<String, dynamic>) {
+      final rawCrew = credits['crew'];
+      if (isMovie && rawCrew is List) {
+        var dirCount = 0;
+        for (final entry in rawCrew) {
+          if (entry is! Map<String, dynamic>) continue;
+          if (entry['job'] != 'Director') continue;
+          final id = entry['id'];
+          final name = _clip(entry['name'], 120);
+          if (id is int &&
+              id > 0 &&
+              name.isNotEmpty &&
+              seenPeople.add((id, 'Director'))) {
+            people.add((
+              personId: id,
+              name: name,
+              role: 'Director',
+              profilePath: sanitizePosterPath(entry['profile_path']),
+            ));
+            dirCount++;
+            if (dirCount >= 3) break;
+          }
+        }
+      }
+
+      final rawCast = credits['cast'];
+      if (rawCast is List) {
+        var castCount = 0;
+        for (final entry in rawCast) {
+          if (entry is! Map<String, dynamic>) continue;
+          final id = entry['id'];
+          final name = _clip(entry['name'], 120);
+          if (id is int &&
+              id > 0 &&
+              name.isNotEmpty &&
+              seenPeople.add((id, 'Cast'))) {
+            people.add((
+              personId: id,
+              name: name,
+              role: 'Cast',
+              profilePath: sanitizePosterPath(entry['profile_path']),
+            ));
+            castCount++;
+            if (castCount >= 12) break;
+          }
+        }
+      }
+    }
+
+    return TitleMetadataSnapshot(
+      title: title,
+      originalTitle: originalTitle,
+      posterPath: posterPath,
+      backdropPath: backdropPath,
+      overview: overview,
+      releaseYear: releaseYear,
+      runtimeMinutes: runtime,
+      seriesStatus: rawStatus.isEmpty ? null : rawStatus,
+      nextAirDate: nextAirDate,
+      genres: genres,
+      seasons: seasons,
+      people: people,
     );
   }
 }
