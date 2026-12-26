@@ -385,6 +385,7 @@ class RichTitleDetails {
   const RichTitleDetails({
     this.runtimeMinutes,
     this.tagline = '',
+    this.backdropPath,
     this.creators = const [],
     this.cast = const [],
     this.youtubeTrailerKey,
@@ -394,6 +395,7 @@ class RichTitleDetails {
 
   final int? runtimeMinutes;
   final String tagline;
+  final String? backdropPath;
   final List<CrewMember> creators;
   final List<CastMember> cast;
   final String? youtubeTrailerKey;
@@ -554,6 +556,7 @@ class RichTitleDetails {
     return RichTitleDetails(
       runtimeMinutes: runtime,
       tagline: _clip(json['tagline'], 300),
+      backdropPath: sanitizePosterPath(json['backdrop_path']),
       creators: creators,
       cast: castList,
       youtubeTrailerKey: trailerKey,

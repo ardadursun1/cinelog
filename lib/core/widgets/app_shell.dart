@@ -10,14 +10,35 @@ class _FocusSearchIntent extends Intent {
   const _FocusSearchIntent();
 }
 
+class _RandomPickIntent extends Intent {
+  const _RandomPickIntent();
+}
+
+class _SwitchTabIntent extends Intent {
+  const _SwitchTabIntent(this.index);
+  final int index;
+}
+
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.navigationShell});
 
   final StatefulNavigationShell navigationShell;
 
   void _focusSearch(WidgetRef ref) {
+    if (navigationShell.currentIndex == 1) {
+      ref.read(librarySearchFocusSignalProvider.notifier).trigger();
+      return;
+    }
     navigationShell.goBranch(0);
     ref.read(searchFocusSignalProvider.notifier).trigger();
+  }
+
+  void _triggerRandomPick(WidgetRef ref) {
+    if (navigationShell.currentIndex != 0 &&
+        navigationShell.currentIndex != 1) {
+      navigationShell.goBranch(1);
+    }
+    ref.read(randomPickSignalProvider.notifier).trigger();
   }
 
   @override
@@ -29,12 +50,51 @@ class AppShell extends ConsumerWidget {
             _FocusSearchIntent(),
         SingleActivator(LogicalKeyboardKey.keyF, meta: true):
             _FocusSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _FocusSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+            _FocusSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.keyR, control: true):
+            _RandomPickIntent(),
+        SingleActivator(LogicalKeyboardKey.keyR, meta: true):
+            _RandomPickIntent(),
+        SingleActivator(LogicalKeyboardKey.digit1, control: true):
+            _SwitchTabIntent(0),
+        SingleActivator(LogicalKeyboardKey.digit1, meta: true):
+            _SwitchTabIntent(0),
+        SingleActivator(LogicalKeyboardKey.digit2, control: true):
+            _SwitchTabIntent(1),
+        SingleActivator(LogicalKeyboardKey.digit2, meta: true):
+            _SwitchTabIntent(1),
+        SingleActivator(LogicalKeyboardKey.digit3, control: true):
+            _SwitchTabIntent(2),
+        SingleActivator(LogicalKeyboardKey.digit3, meta: true):
+            _SwitchTabIntent(2),
+        SingleActivator(LogicalKeyboardKey.digit4, control: true):
+            _SwitchTabIntent(3),
+        SingleActivator(LogicalKeyboardKey.digit4, meta: true):
+            _SwitchTabIntent(3),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
           _FocusSearchIntent: CallbackAction<_FocusSearchIntent>(
             onInvoke: (_) {
               _focusSearch(ref);
+              return null;
+            },
+          ),
+          _RandomPickIntent: CallbackAction<_RandomPickIntent>(
+            onInvoke: (_) {
+              _triggerRandomPick(ref);
+              return null;
+            },
+          ),
+          _SwitchTabIntent: CallbackAction<_SwitchTabIntent>(
+            onInvoke: (intent) {
+              navigationShell.goBranch(
+                intent.index,
+                initialLocation: intent.index == navigationShell.currentIndex,
+              );
               return null;
             },
           ),

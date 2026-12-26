@@ -414,6 +414,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         const <MediaType, Map<int, String>>{};
     final statusIndex = ref.watch(libraryStatusIndexProvider);
 
+    ref.listen<int>(randomPickSignalProvider, (_, _) {
+      if (!mounted || _items.isEmpty) return;
+      _openRandomPick(lang, genreMap, statusIndex);
+    });
+
     final visibleCategories = [
       for (final c in kContentCategories)
         if (!excluded.contains(c.key)) c,

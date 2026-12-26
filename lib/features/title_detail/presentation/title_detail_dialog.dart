@@ -50,6 +50,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
   late TitleSummary _currentSummary = widget.summary;
   int? _boundItemId;
   int? _syncedRuntimeItemId;
+  int? _syncedBackdropItemId;
   bool _savingNote = false;
   bool _autoAddedByFavorite = false;
   bool _showWatchHistory = false;
@@ -88,6 +89,20 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
     });
   }
 
+  void _syncBackdropIfNeeded(LibraryItem? item, String? fetchedBackdrop) {
+    if (item == null ||
+        fetchedBackdrop == null ||
+        item.backdropPath == fetchedBackdrop ||
+        _syncedBackdropItemId == item.id) {
+      return;
+    }
+    _syncedBackdropItemId = item.id;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(libraryDaoProvider).setBackdropPath(item.id, fetchedBackdrop);
+    });
+  }
+
   Future<void> _flushUnsavedNoteIfNeeded(LibraryItem? item) async {
     if (item == null || _boundItemId != item.id) return;
     final trimmed = _noteController.text.trim();
@@ -115,6 +130,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _currentSummary = nextSummary;
       _boundItemId = null;
       _syncedRuntimeItemId = null;
+      _syncedBackdropItemId = null;
       _autoAddedByFavorite = false;
       _showWatchHistory = false;
       _noteController.clear();
@@ -133,6 +149,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _currentSummary = _history.removeLast();
       _boundItemId = null;
       _syncedRuntimeItemId = null;
+      _syncedBackdropItemId = null;
       _autoAddedByFavorite = false;
       _showWatchHistory = false;
       _noteController.clear();
@@ -240,6 +257,8 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
     final isFavorite = favorites.contains(summary.key);
     _syncNoteField(item);
     _syncRuntimeIfNeeded(item, rich?.runtimeMinutes);
+    _syncBackdropIfNeeded(item, rich?.backdropPath);
+    final effectiveBackdrop = rich?.backdropPath ?? item?.backdropPath;
 
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -277,6 +296,42 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (effectiveBackdrop != null) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(14),
+                          child: SizedBox(
+                            height: 175,
+                            width: double.infinity,
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                CachedTmdbImage(
+                                  imagePath: effectiveBackdrop,
+                                  size: 'w780',
+                                  cacheWidth: 960,
+                                  placeholderIcon: Icons.movie,
+                                  placeholderIconSize: 40,
+                                ),
+                                DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.transparent,
+                                        scheme.surface.withValues(alpha: 0.72),
+                                        scheme.surface,
+                                      ],
+                                      stops: const [0.35, 0.82, 1.0],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                      ],
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [

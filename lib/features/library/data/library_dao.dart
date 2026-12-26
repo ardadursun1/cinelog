@@ -291,6 +291,13 @@ class LibraryDao {
     );
   }
 
+  Future<void> setBackdropPath(int id, String? backdropPath) => _update(
+        id,
+        LibraryItemsCompanion(
+          backdropPath: Value(backdropPath),
+        ),
+      );
+
   Future<void> remove(int id) =>
        (_db.delete(_db.libraryItems)..where((t) => t.id.equals(id))).go();
 

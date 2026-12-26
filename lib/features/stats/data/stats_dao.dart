@@ -7,6 +7,19 @@ import '../../../core/models/media_type.dart';
 import '../../../core/models/tmdb_genres.dart';
 import '../../library/domain/watch_status.dart';
 
+enum StatsPeriod {
+  allTime('Tüm Zamanlar', 'All Time'),
+  thisYear('Bu Yıl', 'This Year'),
+  last30Days('Son 30 Gün', 'Last 30 Days');
+
+  const StatsPeriod(this.labelTr, this.labelEn);
+
+  final String labelTr;
+  final String labelEn;
+
+  String labelFor(AppLanguage lang) => lang.isEn ? labelEn : labelTr;
+}
+
 class CountByLabel<T> {
   const CountByLabel(this.label, this.count);
 
@@ -26,6 +39,22 @@ class GenreCountRow {
   final int count;
 }
 
+class PersonStatRow {
+  const PersonStatRow({
+    required this.personId,
+    required this.name,
+    required this.role,
+    this.profilePath,
+    required this.count,
+  });
+
+  final int personId;
+  final String name;
+  final String role;
+  final String? profilePath;
+  final int count;
+}
+
 class LibraryStats {
   const LibraryStats({
     required this.counts,
@@ -33,6 +62,11 @@ class LibraryStats {
     required this.estimatedWatchMinutes,
     required this.genreRows,
     required this.releaseYears,
+    this.ratingDistribution = const {},
+    this.averageRating,
+    this.dailyActivity = const {},
+    this.topDirectors = const [],
+    this.topActors = const [],
   });
 
   static const int avgMovieMinutes = 115;
@@ -43,6 +77,11 @@ class LibraryStats {
   final int estimatedWatchMinutes;
   final List<GenreCountRow> genreRows;
   final List<CountByLabel<int>> releaseYears;
+  final Map<int, int> ratingDistribution;
+  final double? averageRating;
+  final Map<DateTime, int> dailyActivity;
+  final List<PersonStatRow> topDirectors;
+  final List<PersonStatRow> topActors;
 
   List<CountByLabel<String>> get genres => genresFor(AppLanguage.tr);
 
@@ -99,113 +138,262 @@ class StatsDao {
 
   final AppDatabase _db;
 
-  Stream<LibraryStats> watchStats() async* {
-    yield await _compute();
+  Stream<LibraryStats> watchStats({
+    StatsPeriod period = StatsPeriod.allTime,
+    DateTime? now,
+  }) async* {
+    yield await _compute(period: period, now: now);
     final updates = _db.tableUpdates(TableUpdateQuery.onAllTables([
       _db.libraryItems,
       _db.itemGenres,
       _db.tvSeasons,
       _db.watchedEpisodes,
+      _db.watchLogs,
+      _db.itemPeople,
     ]));
     await for (final _ in updates) {
-      yield await _compute();
+      yield await _compute(period: period, now: now);
     }
   }
 
-  Future<LibraryStats> _compute() async {
-    final watched = Variable.withString(WatchStatus.watched.name);
-    final movieType = Variable.withString(MediaType.movie.name);
-    final tvType = Variable.withString(MediaType.tv.name);
+  static DateTime _dayKey(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
-    final countRows = await _db
-        .customSelect(
-          'SELECT status, media_type, COUNT(*) AS c FROM library_items '
-          'GROUP BY status, media_type',
-        )
-        .get();
+  static DateTime? _cutoffFor(StatsPeriod period, DateTime now) =>
+      switch (period) {
+        StatsPeriod.allTime => null,
+        StatsPeriod.thisYear => DateTime(now.year, 1, 1),
+        StatsPeriod.last30Days =>
+          DateTime(now.year, now.month, now.day).subtract(
+            const Duration(days: 29),
+          ),
+      };
+
+  Future<LibraryStats> _compute({
+    required StatsPeriod period,
+    DateTime? now,
+  }) async {
+    final refNow = now ?? DateTime.now();
+    final cutoff = _cutoffFor(period, refNow);
+    final heatmapStart = _dayKey(refNow).subtract(const Duration(days: 364));
+
+    bool inPeriod(DateTime? dt) {
+      if (cutoff == null) return true;
+      if (dt == null) return false;
+      return !dt.isBefore(cutoff);
+    }
+
+    final results = await Future.wait([
+      _db.select(_db.libraryItems).get(),
+      _db.select(_db.itemGenres).get(),
+      _db.select(_db.tvSeasons).get(),
+      _db.select(_db.watchedEpisodes).get(),
+      _db.select(_db.watchLogs).get(),
+      _db.select(_db.itemPeople).get(),
+    ]);
+
+    final items = results[0] as List<LibraryItem>;
+    final genreRows = results[1] as List<ItemGenre>;
+    final seasonRows = results[2] as List<TvSeason>;
+    final episodeRows = results[3] as List<WatchedEpisode>;
+    final watchLogs = results[4] as List<WatchLog>;
+    final peopleRows = results[5] as List<ItemPerson>;
+
+    final itemsById = <int, LibraryItem>{for (final i in items) i.id: i};
+    final itemsWithLogs = <int>{for (final l in watchLogs) l.itemId};
+    final itemsWithEpisodes = <int>{for (final e in episodeRows) e.itemId};
+
+    // Status/type counts: for period-filtered views, filter watched items by
+    // their watch date (falling back to updatedAt).
     final counts = <(WatchStatus, MediaType), int>{};
-    for (final row in countRows) {
-      final status = WatchStatus.tryParse(row.read<String>('status'));
-      final type = MediaType.tryParse(row.read<String>('media_type'));
-      if (status != null && type != null) {
-        counts[(status, type)] = row.read<int>('c');
+    final watchedItemIdsInPeriod = <int>{};
+    var movieMinutes = 0;
+
+    final ratingDist = <int, int>{for (var r = 1; r <= 10; r++) r: 0};
+    var ratingSum = 0;
+    var ratingCount = 0;
+
+    final yearCounts = <int, int>{};
+
+    for (final item in items) {
+      if (item.status == WatchStatus.watched) {
+        final effectiveDate = item.watchedAt ?? item.updatedAt;
+        if (!inPeriod(effectiveDate)) continue;
+        watchedItemIdsInPeriod.add(item.id);
+        if (item.mediaType == MediaType.movie) {
+          movieMinutes += item.runtimeMinutes ?? LibraryStats.avgMovieMinutes;
+        }
+        if (item.releaseYear != null) {
+          yearCounts[item.releaseYear!] =
+              (yearCounts[item.releaseYear!] ?? 0) + 1;
+        }
+      } else if (period != StatsPeriod.allTime) {
+        if (!inPeriod(item.updatedAt)) continue;
+      }
+
+      final pair = (item.status, item.mediaType);
+      counts[pair] = (counts[pair] ?? 0) + 1;
+
+      final rating = item.userRating;
+      if (rating != null && rating >= 1 && rating <= 10) {
+        ratingDist[rating] = (ratingDist[rating] ?? 0) + 1;
+        ratingSum += rating;
+        ratingCount++;
       }
     }
 
-    final movieRuntimeRow = await _db.customSelect(
-      'SELECT COALESCE(SUM(COALESCE(runtime_minutes, ?1)), 0) AS mins '
-      'FROM library_items WHERE status = ?2 AND media_type = ?3',
-      variables: [
-        Variable.withInt(LibraryStats.avgMovieMinutes),
-        watched,
-        movieType,
-      ],
-    ).getSingle();
+    // Episodes & watch time
+    var epCount = 0;
+    var epMinutes = 0;
+    final dailyActivity = <DateTime, int>{};
 
-    final episodes = await _db.customSelect(
-      'SELECT COUNT(*) AS c, '
-      'COALESCE(SUM(COALESCE(li.runtime_minutes, ?1)), 0) AS mins '
-      'FROM watched_episodes we '
-      'JOIN library_items li ON li.id = we.item_id',
-      variables: [Variable.withInt(LibraryStats.avgEpisodeMinutes)],
-    ).getSingle();
+    void recordActivity(DateTime dt) {
+      final day = _dayKey(dt);
+      if (!day.isBefore(heatmapStart) && !day.isAfter(_dayKey(refNow))) {
+        dailyActivity[day] = (dailyActivity[day] ?? 0) + 1;
+      }
+    }
 
-    final quickCompletedEpisodes = await _db.customSelect(
-      'SELECT COALESCE(SUM(ts.episode_count), 0) AS c, '
-      'COALESCE(SUM(ts.episode_count * COALESCE(li.runtime_minutes, ?1)), 0) AS mins '
-      'FROM tv_seasons ts '
-      'JOIN library_items li ON li.id = ts.item_id '
-      'WHERE li.status = ?2 AND li.media_type = ?3 '
-      'AND NOT EXISTS ('
-      '  SELECT 1 FROM watched_episodes we WHERE we.item_id = li.id'
-      ')',
-      variables: [
-        Variable.withInt(LibraryStats.avgEpisodeMinutes),
-        watched,
-        tvType,
-      ],
-    ).getSingle();
+    for (final ep in episodeRows) {
+      recordActivity(ep.watchedAt);
+      if (!inPeriod(ep.watchedAt)) continue;
+      final item = itemsById[ep.itemId];
+      epCount++;
+      epMinutes += item?.runtimeMinutes ?? LibraryStats.avgEpisodeMinutes;
+    }
 
-    final genreRows = await _db.customSelect(
-      'SELECT g.genre_id AS gid, MAX(g.genre_name) AS name, COUNT(*) AS c '
-      'FROM item_genres g '
-      'JOIN library_items li ON li.id = g.item_id WHERE li.status = ? '
-      'GROUP BY g.genre_id',
-      variables: [watched],
-    ).get();
+    for (final s in seasonRows) {
+      if (s.seasonNumber <= 0 || s.episodeCount <= 0) continue;
+      final item = itemsById[s.itemId];
+      if (item == null ||
+          item.mediaType != MediaType.tv ||
+          !watchedItemIdsInPeriod.contains(item.id) ||
+          itemsWithEpisodes.contains(item.id)) {
+        continue;
+      }
+      epCount += s.episodeCount;
+      epMinutes +=
+          s.episodeCount * (item.runtimeMinutes ?? LibraryStats.avgEpisodeMinutes);
+    }
 
-    final yearRows = await _db.customSelect(
-      'SELECT release_year AS y, COUNT(*) AS c FROM library_items '
-      'WHERE status = ? AND release_year IS NOT NULL '
-      'GROUP BY release_year ORDER BY release_year',
-      variables: [watched],
-    ).get();
+    // Daily activity from watch logs + unlogged watched items
+    for (final log in watchLogs) {
+      recordActivity(log.watchedAt);
+    }
+    for (final item in items) {
+      if (item.status == WatchStatus.watched &&
+          item.watchedAt != null &&
+          !itemsWithLogs.contains(item.id)) {
+        recordActivity(item.watchedAt!);
+      }
+    }
 
-    final totalMinutes = movieRuntimeRow.read<int>('mins') +
-        episodes.read<int>('mins') +
-        quickCompletedEpisodes.read<int>('mins');
+    // Genre counts for watched items in period
+    final genreCounts = <int, ({String name, int count})>{};
+    for (final g in genreRows) {
+      if (!watchedItemIdsInPeriod.contains(g.itemId)) continue;
+      final prev = genreCounts[g.genreId];
+      if (prev == null) {
+        genreCounts[g.genreId] = (name: g.genreName, count: 1);
+      } else {
+        genreCounts[g.genreId] = (name: prev.name, count: prev.count + 1);
+      }
+    }
+
+    // Top directors/creators & top actors from item_people for watched items in period
+    final directorAgg = <int, ({String name, String role, String? profile, Set<int> items})>{};
+    final actorAgg = <int, ({String name, String? profile, Set<int> items})>{};
+    for (final p in peopleRows) {
+      if (!watchedItemIdsInPeriod.contains(p.itemId)) continue;
+      if (p.role == 'Director' || p.role == 'Creator') {
+        final existing = directorAgg[p.personId];
+        if (existing == null) {
+          directorAgg[p.personId] = (
+            name: p.name,
+            role: p.role,
+            profile: p.profilePath,
+            items: {p.itemId},
+          );
+        } else {
+          existing.items.add(p.itemId);
+        }
+      } else if (p.role == 'Cast') {
+        final existing = actorAgg[p.personId];
+        if (existing == null) {
+          actorAgg[p.personId] = (
+            name: p.name,
+            profile: p.profilePath,
+            items: {p.itemId},
+          );
+        } else {
+          existing.items.add(p.itemId);
+        }
+      }
+    }
+
+    final topDirectors = [
+      for (final e in directorAgg.entries)
+        PersonStatRow(
+          personId: e.key,
+          name: e.value.name,
+          role: e.value.role,
+          profilePath: e.value.profile,
+          count: e.value.items.length,
+        ),
+    ]..sort((a, b) {
+        final c = b.count.compareTo(a.count);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+
+    final topActors = [
+      for (final e in actorAgg.entries)
+        PersonStatRow(
+          personId: e.key,
+          name: e.value.name,
+          role: 'Cast',
+          profilePath: e.value.profile,
+          count: e.value.items.length,
+        ),
+    ]..sort((a, b) {
+        final c = b.count.compareTo(a.count);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+
+    final sortedYears = yearCounts.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
 
     return LibraryStats(
       counts: counts,
-      watchedEpisodes:
-          episodes.read<int>('c') + quickCompletedEpisodes.read<int>('c'),
-      estimatedWatchMinutes: totalMinutes,
+      watchedEpisodes: epCount,
+      estimatedWatchMinutes: movieMinutes + epMinutes,
       genreRows: [
-        for (final r in genreRows)
+        for (final e in genreCounts.entries)
           GenreCountRow(
-            genreId: r.read<int>('gid'),
-            fallbackName: r.read<String>('name'),
-            count: r.read<int>('c'),
+            genreId: e.key,
+            fallbackName: e.value.name,
+            count: e.value.count,
           ),
       ],
       releaseYears: [
-        for (final r in yearRows)
-          CountByLabel(r.read<int>('y'), r.read<int>('c')),
+        for (final e in sortedYears) CountByLabel(e.key, e.value),
       ],
+      ratingDistribution: ratingDist,
+      averageRating: ratingCount > 0 ? ratingSum / ratingCount : null,
+      dailyActivity: dailyActivity,
+      topDirectors: topDirectors.take(10).toList(),
+      topActors: topActors.take(10).toList(),
     );
   }
 }
 
+final statsDaoProvider = Provider<StatsDao>(
+  (ref) => StatsDao(ref.watch(appDatabaseProvider)),
+);
+
 final statsProvider = StreamProvider<LibraryStats>(
-  (ref) => StatsDao(ref.watch(appDatabaseProvider)).watchStats(),
+  (ref) => ref.watch(statsDaoProvider).watchStats(),
+);
+
+final statsByPeriodProvider =
+    StreamProvider.family<LibraryStats, StatsPeriod>(
+  (ref, period) => ref.watch(statsDaoProvider).watchStats(period: period),
 );

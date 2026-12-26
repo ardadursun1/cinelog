@@ -456,6 +456,7 @@ class TmdbClient {
     return RichTitleDetails(
       runtimeMinutes: parsed.runtimeMinutes,
       tagline: parsed.tagline,
+      backdropPath: parsed.backdropPath,
       creators: parsed.creators,
       cast: parsed.cast,
       youtubeTrailerKey: parsed.youtubeTrailerKey,

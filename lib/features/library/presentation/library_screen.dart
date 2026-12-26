@@ -7,8 +7,10 @@ import '../../../core/l10n/app_language.dart';
 import '../../../core/models/media_type.dart';
 import '../../../core/models/title_summary.dart';
 import '../../../core/settings/app_settings_providers.dart';
+import '../../../core/widgets/cached_tmdb_image.dart';
 import '../../../core/widgets/poster_card.dart';
 import '../../../core/widgets/responsive_poster_grid.dart';
+import '../../../core/widgets/search_focus.dart';
 import '../../diary/presentation/diary_view.dart';
 import '../../episodes/data/airing_tracker_service.dart';
 import '../../lists/data/custom_list_dao.dart';
@@ -19,8 +21,9 @@ import '../domain/library_entry.dart';
 import '../domain/library_filter.dart';
 import '../domain/watch_status.dart';
 import 'library_providers.dart';
+import 'watch_status_style.dart';
 
-enum _LibraryViewMode { grid, diary }
+enum _LibraryViewMode { grid, table, diary }
 
 class LibraryScreen extends ConsumerStatefulWidget {
   const LibraryScreen({super.key});
@@ -31,8 +34,11 @@ class LibraryScreen extends ConsumerStatefulWidget {
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode(debugLabel: 'library_search');
   _LibraryViewMode _viewMode = _LibraryViewMode.grid;
   bool _checkingAiring = false;
+  bool _selectionMode = false;
+  final Set<int> _selectedIds = {};
 
   @override
   void initState() {
@@ -43,6 +49,132 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _checkAiringShows(silent: true);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _toggleSelection(int itemId) {
+    setState(() {
+      if (!_selectedIds.remove(itemId)) {
+        _selectedIds.add(itemId);
+      }
+    });
+  }
+
+  Future<void> _batchSetStatus(WatchStatus status, AppLanguage lang) async {
+    if (_selectedIds.isEmpty) return;
+    final dao = ref.read(libraryDaoProvider);
+    final ids = _selectedIds.toList();
+    for (final id in ids) {
+      await dao.setStatus(id, status);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selectionMode = false;
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            lang.pick(
+              '${ids.length} kayıt "${status.labelFor(lang)}" olarak güncellendi.',
+              'Updated ${ids.length} entries to "${status.labelFor(lang)}".',
+            ),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _batchAddToList(CustomList list, AppLanguage lang) async {
+    if (_selectedIds.isEmpty) return;
+    final dao = ref.read(customListDaoProvider);
+    final ids = _selectedIds.toList();
+    for (final id in ids) {
+      await dao.setMembership(listId: list.id, itemId: id, member: true);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selectionMode = false;
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            lang.pick(
+              '${ids.length} kayıt "${list.name}" listesine eklendi.',
+              'Added ${ids.length} entries to "${list.name}".',
+            ),
+          ),
+        ),
+      );
+  }
+
+  Future<void> _batchDelete(AppLanguage lang) async {
+    if (_selectedIds.isEmpty) return;
+    final count = _selectedIds.length;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(lang.pick('Seçili Kayıtları Sil', 'Delete Selected Entries')),
+        content: Text(
+          lang.pick(
+            '$count kayıt kütüphaneden kalıcı olarak silinsin mi?',
+            'Permanently remove $count entries from your library?',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(lang.pick('Vazgeç', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(lang.pick('Sil', 'Delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final dao = ref.read(libraryDaoProvider);
+    final ids = _selectedIds.toList();
+    for (final id in ids) {
+      await dao.remove(id);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selectedIds.clear();
+      _selectionMode = false;
+    });
+  }
+
+  void _openRandomPick(List<LibraryEntry> allEntries, AppLanguage lang) {
+    if (allEntries.isEmpty) return;
+    final planned = [
+      for (final e in allEntries)
+        if (e.item.status == WatchStatus.planned ||
+            e.item.status == WatchStatus.watching)
+          e.toSummary(),
+    ];
+    final pool = planned.isNotEmpty
+        ? planned
+        : [for (final e in allEntries) e.toSummary()];
+    showRandomPickDialog(
+      context,
+      candidates: pool,
+      sourceLabel: planned.isNotEmpty
+          ? lang.pick('İzlenecek / İzleniyor Listemden', 'From My Watchlist')
+          : lang.pick('Kütüphanemden', 'From My Library'),
+      lang: lang,
+    );
   }
 
   Future<void> _checkAiringShows({bool silent = false}) async {
@@ -73,12 +205,6 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     } finally {
       if (mounted && !silent) setState(() => _checkingAiring = false);
     }
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
   }
 
   Future<void> _showCreateListDialog(AppLanguage lang) async {
@@ -267,6 +393,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             : null;
     final activeTag = allTags.contains(filter.tag) ? filter.tag : null;
 
+    ref.listen<int>(librarySearchFocusSignalProvider, (_, _) {
+      _searchFocusNode.requestFocus();
+      _searchController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _searchController.text.length,
+      );
+    });
+    ref.listen<int>(randomPickSignalProvider, (_, _) {
+      if (!mounted) return;
+      _openRandomPick(allEntries, lang);
+    });
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -282,8 +420,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                       height: 40,
                       child: TextField(
                         controller: _searchController,
+                        focusNode: _searchFocusNode,
                         onChanged: (value) {
-                          if (_viewMode != _LibraryViewMode.grid) {
+                          if (_viewMode == _LibraryViewMode.diary) {
                             setState(() => _viewMode = _LibraryViewMode.grid);
                           }
                           filterNotifier.setSearchQuery(value);
@@ -314,7 +453,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     ),
                   ),
                   if (allEntries.isNotEmpty) ...[
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 8),
                     ActionChip(
                       avatar: Icon(
                         Icons.casino_outlined,
@@ -322,32 +461,30 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         color: scheme.primary,
                       ),
                       label: Text(lang.pick('Ne İzlesem?', 'Surprise Me')),
+                      onPressed: () => _openRandomPick(allEntries, lang),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: _selectionMode
+                          ? lang.pick('Seçimi kapat', 'Exit selection')
+                          : lang.pick('Toplu seçim', 'Select multiple'),
+                      isSelected: _selectionMode,
+                      icon: Icon(
+                        _selectionMode
+                            ? Icons.checklist_rtl_rounded
+                            : Icons.checklist_rounded,
+                        size: 20,
+                      ),
                       onPressed: () {
-                        final planned = [
-                          for (final e in allEntries)
-                            if (e.item.status == WatchStatus.planned ||
-                                e.item.status == WatchStatus.watching)
-                              e.toSummary(),
-                        ];
-                        final pool = planned.isNotEmpty
-                            ? planned
-                            : [for (final e in allEntries) e.toSummary()];
-                        showRandomPickDialog(
-                          context,
-                          candidates: pool,
-                          sourceLabel: planned.isNotEmpty
-                              ? lang.pick(
-                                  'İzlenecek / İzleniyor Listemden',
-                                  'From My Watchlist',
-                                )
-                              : lang.pick('Kütüphanemden', 'From My Library'),
-                          lang: lang,
-                        );
+                        setState(() {
+                          _selectionMode = !_selectionMode;
+                          if (!_selectionMode) _selectedIds.clear();
+                        });
                       },
                     ),
                   ],
                   if (allEntries.any((e) => e.isTv)) ...[
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 2),
                     IconButton(
                       tooltip: lang.pick(
                         'Yeni bölümleri kontrol et',
@@ -364,7 +501,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           : const Icon(Icons.update_rounded, size: 20),
                     ),
                   ],
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   SegmentedButton<_LibraryViewMode>(
                     showSelectedIcon: false,
                     style: SegmentedButton.styleFrom(
@@ -373,12 +510,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     segments: [
                       ButtonSegment(
                         value: _LibraryViewMode.grid,
-                        icon: const Icon(Icons.grid_view_rounded, size: 18),
-                        label: Text(lang.pick('Kütüphane', 'Grid')),
+                        icon: const Icon(Icons.grid_view_rounded, size: 17),
+                        label: Text(lang.pick('Izgara', 'Grid')),
+                      ),
+                      ButtonSegment(
+                        value: _LibraryViewMode.table,
+                        icon: const Icon(Icons.table_rows_outlined, size: 17),
+                        label: Text(lang.pick('Tablo', 'Table')),
                       ),
                       ButtonSegment(
                         value: _LibraryViewMode.diary,
-                        icon: const Icon(Icons.calendar_month_outlined, size: 18),
+                        icon: const Icon(Icons.calendar_month_outlined, size: 17),
                         label: Text(lang.pick('Günlük', 'Diary')),
                       ),
                     ],
@@ -389,7 +531,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ),
                 ],
               ),
-              if (_viewMode == _LibraryViewMode.grid) ...[
+              if (_viewMode != _LibraryViewMode.diary) ...[
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -544,6 +686,13 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
         const Divider(height: 1),
+        if (_selectionMode && _viewMode != _LibraryViewMode.diary)
+          _buildBatchActionBar(
+            entriesAsync.value ?? const [],
+            customLists,
+            lang,
+            scheme,
+          ),
         Expanded(
           child: _viewMode == _LibraryViewMode.diary
               ? const DiaryView()
@@ -569,13 +718,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   ),
                 );
               }
+              if (_viewMode == _LibraryViewMode.table) {
+                return _buildTableView(entries, lang, scheme);
+              }
               return ResponsivePosterGrid(
                 itemCount: entries.length,
                 itemBuilder: (context, index) {
                   final entry = entries[index];
                   final summary = entry.toSummary();
                   final nextEp = entry.nextEpisode;
-                  return PosterCard(
+                  final selected = _selectedIds.contains(entry.item.id);
+                  final card = PosterCard(
                     summary: summary,
                     status: entry.item.status,
                     userRating: entry.item.userRating,
@@ -585,15 +738,37 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                     onMarkNextEpisode: nextEp == null
                         ? null
                         : () => _markNextEpisode(entry, nextEp),
-                    onQuickStatus: (targetStatus) {
-                      toggleQuickStatusWithFeedback(
-                        context,
-                        ref,
-                        summary,
-                        targetStatus,
-                      );
-                    },
-                    onTap: () => showTitleDetailDialog(context, summary),
+                    onQuickStatus: _selectionMode
+                        ? null
+                        : (targetStatus) {
+                            toggleQuickStatusWithFeedback(
+                              context,
+                              ref,
+                              summary,
+                              targetStatus,
+                            );
+                          },
+                    onTap: () => _selectionMode
+                        ? _toggleSelection(entry.item.id)
+                        : showTitleDetailDialog(context, summary),
+                  );
+                  if (!_selectionMode) return card;
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      card,
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Icon(
+                          selected
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          color: selected ? scheme.primary : Colors.white,
+                          size: 24,
+                        ),
+                      ),
+                    ],
                   );
                 },
               );
@@ -601,6 +776,198 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildBatchActionBar(
+    List<LibraryEntry> visibleEntries,
+    List<CustomListSummary> customLists,
+    AppLanguage lang,
+    ColorScheme scheme,
+  ) {
+    final allSelected = visibleEntries.isNotEmpty &&
+        visibleEntries.every((e) => _selectedIds.contains(e.item.id));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: scheme.secondaryContainer.withValues(alpha: 0.45),
+      child: Wrap(
+        spacing: 10,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            lang.pick(
+              '${_selectedIds.length} seçildi',
+              '${_selectedIds.length} selected',
+            ),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          TextButton(
+            onPressed: () {
+              setState(() {
+                if (allSelected) {
+                  _selectedIds.clear();
+                } else {
+                  _selectedIds.addAll([for (final e in visibleEntries) e.item.id]);
+                }
+              });
+            },
+            child: Text(
+              allSelected
+                  ? lang.pick('Temizle', 'Clear')
+                  : lang.pick('Tümünü seç', 'Select all'),
+            ),
+          ),
+          PopupMenuButton<WatchStatus>(
+            enabled: _selectedIds.isNotEmpty,
+            onSelected: (status) => _batchSetStatus(status, lang),
+            itemBuilder: (_) => [
+              for (final status in WatchStatus.values)
+                PopupMenuItem(
+                  value: status,
+                  child: Row(
+                    children: [
+                      Icon(status.icon, size: 18),
+                      const SizedBox(width: 8),
+                      Text(status.labelFor(lang)),
+                    ],
+                  ),
+                ),
+            ],
+            child: Chip(
+              avatar: const Icon(Icons.flag_outlined, size: 16),
+              label: Text(lang.pick('Durum Değiştir', 'Set Status')),
+            ),
+          ),
+          if (customLists.isNotEmpty)
+            PopupMenuButton<CustomList>(
+              enabled: _selectedIds.isNotEmpty,
+              onSelected: (list) => _batchAddToList(list, lang),
+              itemBuilder: (_) => [
+                for (final s in customLists)
+                  PopupMenuItem(
+                    value: s.list,
+                    child: Text(s.list.name),
+                  ),
+              ],
+              child: Chip(
+                avatar: const Icon(Icons.playlist_add, size: 18),
+                label: Text(lang.pick('Listeye Ekle', 'Add to List')),
+              ),
+            ),
+          TextButton.icon(
+            onPressed: _selectedIds.isEmpty ? null : () => _batchDelete(lang),
+            icon: Icon(Icons.delete_outline, size: 18, color: scheme.error),
+            label: Text(
+              lang.pick('Sil', 'Delete'),
+              style: TextStyle(color: scheme.error),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTableView(
+    List<LibraryEntry> entries,
+    AppLanguage lang,
+    ColorScheme scheme,
+  ) {
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+      itemCount: entries.length,
+      separatorBuilder: (_, _) => const Divider(height: 1),
+      itemBuilder: (context, index) {
+        final entry = entries[index];
+        final item = entry.item;
+        final selected = _selectedIds.contains(item.id);
+        final progress = entry.progressLabel;
+
+        return InkWell(
+          onTap: () => _selectionMode
+              ? _toggleSelection(item.id)
+              : showTitleDetailDialog(context, entry.toSummary()),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: Row(
+              children: [
+                if (_selectionMode)
+                  Checkbox(
+                    value: selected,
+                    visualDensity: VisualDensity.compact,
+                    onChanged: (_) => _toggleSelection(item.id),
+                  ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: SizedBox(
+                    width: 32,
+                    height: 48,
+                    child: CachedTmdbImage(
+                      imagePath: item.posterPath,
+                      size: 'w92',
+                      cacheWidth: 80,
+                      placeholderIcon: Icons.movie,
+                      placeholderIconSize: 16,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 4,
+                  child: Text(
+                    '${item.title}${item.releaseYear != null ? " (${item.releaseYear})" : ""}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                SizedBox(
+                  width: 72,
+                  child: Text(
+                    item.mediaType.labelFor(lang),
+                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+                  ),
+                ),
+                SizedBox(
+                  width: 112,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(
+                        item.status.labelFor(lang),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 66,
+                  child: Text(
+                    item.userRating != null ? '★ ${item.userRating}/10' : '—',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: item.userRating != null
+                          ? Colors.amber.shade700
+                          : scheme.onSurfaceVariant,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 120,
+                  child: Text(
+                    progress ?? '',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

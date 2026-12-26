@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-/// Incremented whenever Ctrl+F is pressed so the Search screen can request
-/// focus on its text field.
+/// Simple counter signal used by desktop keyboard shortcuts (`Ctrl+F`, `Ctrl+K`,
+/// `Ctrl+R`) to notify active screens without coupling them directly.
 class SearchFocusSignal extends Notifier<int> {
   @override
   int build() => 0;
@@ -11,6 +11,12 @@ class SearchFocusSignal extends Notifier<int> {
 }
 
 final searchFocusSignalProvider =
+    NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
+
+final librarySearchFocusSignalProvider =
+    NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
+
+final randomPickSignalProvider =
     NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
 
 final searchFocusNodeProvider = Provider.autoDispose<FocusNode>((ref) {
