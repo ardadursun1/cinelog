@@ -70,9 +70,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_selectedIds.isEmpty) return;
     final dao = ref.read(libraryDaoProvider);
     final ids = _selectedIds.toList();
-    for (final id in ids) {
-      await dao.setStatus(id, status);
-    }
+    await dao.setStatusBatch(ids, status);
     if (!mounted) return;
     setState(() {
       _selectedIds.clear();
@@ -96,9 +94,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (_selectedIds.isEmpty) return;
     final dao = ref.read(customListDaoProvider);
     final ids = _selectedIds.toList();
-    for (final id in ids) {
-      await dao.setMembership(listId: list.id, itemId: id, member: true);
-    }
+    await dao.addItemsToListBatch(list.id, ids);
     if (!mounted) return;
     setState(() {
       _selectedIds.clear();
@@ -146,9 +142,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     if (confirmed != true || !mounted) return;
     final dao = ref.read(libraryDaoProvider);
     final ids = _selectedIds.toList();
-    for (final id in ids) {
-      await dao.remove(id);
-    }
+    await dao.removeBatch(ids);
     if (!mounted) return;
     setState(() {
       _selectedIds.clear();
@@ -400,7 +394,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         extentOffset: _searchController.text.length,
       );
     });
-    ref.listen<int>(randomPickSignalProvider, (_, _) {
+    ref.listen<int>(libraryRandomPickSignalProvider, (_, _) {
       if (!mounted) return;
       _openRandomPick(allEntries, lang);
     });

@@ -120,6 +120,27 @@ class CustomListDao {
         .go();
   }
 
+  Future<void> addItemsToListBatch(int listId, List<int> itemIds) {
+    if (itemIds.isEmpty) return Future.value();
+    final now = DateTime.now();
+    return _db.transaction(
+      () => _db.batch(
+        (b) => b.insertAll(
+          _db.customListItems,
+          [
+            for (final itemId in itemIds)
+              CustomListItemsCompanion.insert(
+                listId: listId,
+                itemId: itemId,
+                addedAt: now,
+              ),
+          ],
+          mode: InsertMode.insertOrIgnore,
+        ),
+      ),
+    );
+  }
+
   Stream<Set<int>> watchListIdsForItem(int itemId) =>
       (_db.select(_db.customListItems)
             ..where((t) => t.itemId.equals(itemId)))

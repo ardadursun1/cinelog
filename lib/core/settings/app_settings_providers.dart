@@ -1,4 +1,3 @@
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -205,24 +204,3 @@ final favoriteTitlesProvider = StreamProvider<Set<TitleKey>>((ref) {
         for (final r in rows) (tmdbId: r.tmdbId, mediaType: r.mediaType),
       });
 });
-
-/// Toggles `is_favorite` on an existing library entry.
-/// Returns the new favorite state (`true` if now favorite or if the entry does
-/// not exist yet so callers can insert it with `isFavorite: true`).
-Future<bool> toggleFavoriteTitle(WidgetRef ref, TitleKey key) async {
-  final db = ref.read(appDatabaseProvider);
-  final row = await (db.select(db.libraryItems)
-        ..where((t) =>
-            t.tmdbId.equals(key.tmdbId) &
-            t.mediaType.equalsValue(key.mediaType)))
-      .getSingleOrNull();
-  if (row == null) return true;
-  final next = !row.isFavorite;
-  await (db.update(db.libraryItems)..where((t) => t.id.equals(row.id))).write(
-    LibraryItemsCompanion(
-      isFavorite: Value(next),
-      updatedAt: Value(DateTime.now()),
-    ),
-  );
-  return next;
-}

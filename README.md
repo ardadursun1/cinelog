@@ -21,11 +21,14 @@ A modern, privacy-friendly desktop movie & TV show tracker built with **Flutter*
   - **Hangi Platformda Var? (Watch Providers):** Yapımın Türkiye (`TR`) veya seçili bölgede hangi dijital platformlarda (*Netflix, Prime Video, Disney+, MUBI, Apple TV+* vb.) yayında, kiralık veya satılık olduğunu resmi logolarıyla görme.
   - **Tıklanabilir Oyuncu ve Yönetmen Filmografisi:** Oyuncu kadrosuna veya yönetmene tıklayarak kişinin biyografisini ve diğer tüm film/dizilerini görüntüleme.
   - **YouTube Fragman ve Benzer Yapımlar:** Tek tıkla resmi fragmanı açma ve benzer içerikler arasında gezinme.
-- **Kapsamlı Kütüphane Yönetimi:** Kütüphane içi anlık arama (başlık, orijinal ad, kişisel not, tür), **♥ Favoriler** filtresi, dinamik tür filtresi, 1–10 kişisel puanlama, kısa not ve **🎲 Ne İzlesem? (Rastgele Seçici)**.
-- **Sezon ve Bölüm Takibi:** Dizilerde bölüm bazında işaretleme, *"buraya kadar izledim"* özelliği ve tüm bölümler bittiğinde durumun otomatik **İzledim** olması.
-- **İstatistikler:** Toplam izlenen film/dizi/bölüm sayısı, tahmini toplam ekran süresi (saat/gün), tür ve yıl dağılım grafikleri.
+- **Kapsamlı Kütüphane Yönetimi:** Kütüphane içi Türkçe/aksan duyarlı anlık arama (başlık, orijinal ad, kişisel not, tür, `#etiket`), **♥ Favoriler** filtresi, dinamik tür ve etiket filtreleri, **Özel Listeler**, 1–10 kişisel puanlama, kısa not, **İzledim / İzliyorum / İzlenecek / Beklemede / Bıraktım** durumları ve **🎲 Ne İzlesem? (`Ctrl+R`)**.
+- **İzleme Günlüğü & Tekrar İzleme:** Ay/yıl gruplamalı kronolojik **Günlük** görünümü, izlenme tarihi düzenleme ve **Tekrar İzledim (+1)** tarihçesi.
+- **Gelişmiş Sezon, Bölüm ve Yayın Takibi:** Sezon genişletildiğinde bölüm adları, yayın tarihleri, süreler ve özetler (**Çip / Liste** görünüm geçişli), *"buraya kadar izledim"*, otomatik arka plan yayın kontrolü ve **"Yeni Bölüm"** rozetleri.
+- **Gelişmiş İstatistikler:** Dönem filtreleri (*Tüm Zamanlar / Bu Yıl / Son 30 Gün*), son 52 haftalık **İzleme Aktivitesi ısı haritası**, 1–10 **puan dağılım histogramı**, en çok izlenen yönetmen/oyuncular, tahmini toplam ekran süresi (saat/gün), tür ve yıl dağılım grafikleri.
+- **Masaüstü Güçlü Kullanıcı Deneyimi:** **Izgara / Tablo / Günlük** görünüm anahtarı, çoklu seçimle **toplu işlem çubuğu** (durum, liste, silme), sinematik `backdrop_path` detay başlığı, **`Ctrl+1..4` / `Ctrl+F` / `Ctrl+K` / `Ctrl+R`** klavye kısayolları ve gerçek **LRU görsel önbelleği** (Ayarlar'dan boyut görme/temizleme).
+- **Abonelik Platform Filtresi & Meta Veri Yenileyici:** Ayarlar'dan izleme bölgesi ve aktif abonelikleri (*Netflix, Prime Video, Disney+, Max, Apple TV+, MUBI, TV+, Exxen*) seçip Keşfet'te **"Sadece Aboneliklerimde"** filtreleme; dil değiştiğinde kütüphane meta verilerini arka planda yenileme.
 - **Çift Dil Desteği (`Türkçe` / `English`):** Ayarlar ekranından hem arayüz dilini hem de TMDB içerik dilini (`tr-TR` / `en-US`) anlık değiştirme.
-- **Güvenli JSON Yedekleme & Letterboxd İçe Aktarma:** Kütüphaneyi, favorileri, notları ve bölüm ilerlemesini atomik olarak JSON dosyasına dışa/içe aktarma (Birleştir veya Üzerine Yaz seçenekli; API anahtarı yedeklere asla dahil edilmez) ve **Letterboxd** (`.zip` arşivi veya `.csv` dosyaları) üzerinden izlenenleri, izleme listesini, puanları, yorumları ve favorileri içe aktarma.
+- **Güvenlik, Otomatik Yedekleme ve İçe Aktarma:** İşletim sistemi destekli **Anahtar Kasası** (Windows DPAPI / macOS Keychain / Linux `secret-tool`), SQLite **WAL** modu + şema yükseltme/üzerine yazma öncesi atomik otomatik yedekleme (son 5 yedek), `BackupCodec v2` JSON yedekleme (`v1` uyumlu), **Letterboxd** (`.zip` / `.csv` + `diary.csv` tekrar izleme) ve **IMDb** (`.csv` `/find/{imdb_id}`) içe aktarma + eşleşmeyen başlıklar için etkileşimli **Elle Eşleştirme** diyaloğu.
 
 ---
 
@@ -39,11 +42,14 @@ A modern, privacy-friendly desktop movie & TV show tracker built with **Flutter*
   - **Where to Watch (Watch Providers):** See streaming, rental, and purchase platforms (*Netflix, Prime Video, Disney+, MUBI, Apple TV+*, etc.) with official logos.
   - **Clickable Cast & Director Filmography:** Click any actor or director/creator to explore their biography and full filmography.
   - **YouTube Trailers & Similar Titles:** Watch official trailers and browse recommendations.
-- **Library Management:** In-library search (title, original name, notes, genres), **♥ Favorites** filter, genre filter, 1–10 personal rating, notes, and **🎲 Surprise Me** random picker.
-- **Season & Episode Tracking:** Track individual episodes or mark *"watched up to here"*; completing all episodes automatically marks a show as **Watched**.
-- **Statistics:** Total watched movies, shows, episodes, estimated watch time, and breakdowns by genre and release year.
+- **Library Management:** Turkish/accent-insensitive in-library search (title, original name, notes, genres, `#tag`), **♥ Favorites**, genre & tag filters, **Custom Lists**, 1–10 personal ratings, notes, **Watched / Watching / Plan to Watch / On Hold / Dropped** statuses, and **🎲 Surprise Me (`Ctrl+R`)**.
+- **Watch Diary & Rewatches:** Chronological **Diary** grouped by month/year, editable watch dates, and **Rewatched (+1)** history logs.
+- **Advanced Season, Episode & Airing Tracking:** Lazy-loaded episode names, air dates, runtimes, and overviews (**Chips / List** view toggle), *"watched up to here"*, background airing tracker, and **"New Episode"** badges.
+- **Advanced Statistics:** Period filters (*All Time / This Year / Last 30 Days*), 52-week **Watch Activity heatmap**, 1–10 **rating histogram**, top directors/creators & actors, estimated watch time, and genre/year breakdowns.
+- **Desktop Power-User UX:** **Grid / Table / Diary** view toggle, multi-select **Batch Action Bar** (status, list, delete), cinematic `backdrop_path` detail header, **`Ctrl+1..4` / `Ctrl+F` / `Ctrl+K` / `Ctrl+R`** shortcuts, and an **LRU image cache** with size stats and clear control in Settings.
+- **Streaming Subscriptions & Metadata Refresh:** Pick your watch region and active subscriptions (*Netflix, Prime Video, Disney+, Max, Apple TV+, MUBI, TV+, Exxen*) to filter Discover by **"My Subscriptions Only"**, and refresh library metadata in place when switching languages.
 - **Bilingual (`Türkçe` / `English`):** Switch both UI and TMDB metadata language (`tr-TR` / `en-US`) anytime from Settings.
-- **Safe JSON Backup & Letterboxd Import:** Export and import your entire library, favorites, ratings, and episode progress as JSON (with Merge or Overwrite modes; API keys are never exported), plus direct **Letterboxd** `.zip` / `.csv` import.
+- **Security, Auto-Backup & Importers:** OS-backed **Secure Key Store** (Windows DPAPI / macOS Keychain / Linux `secret-tool`), SQLite **WAL** mode with atomic rolling backups before upgrades/overwrites (last 5 kept), `BackupCodec v2` JSON backup (`v1`-compatible), **Letterboxd** (`.zip` / `.csv` incl. `diary.csv` rewatches) and **IMDb** (`.csv` via `/find/{imdb_id}`) importers with an interactive **Manual Match** dialog for unmatched titles.
 
 ---
 

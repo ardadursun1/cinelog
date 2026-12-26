@@ -312,18 +312,19 @@ abstract final class _MacKeychainStore {
       return;
     }
 
+    if (key.contains('\r') || key.contains('\n')) {
+      throw ArgumentError('API key must not contain newline characters');
+    }
+
     try {
-      final result = await Process.run('/usr/bin/security', [
-        'add-generic-password',
-        '-U',
-        '-s',
-        _service,
-        '-a',
-        _account,
-        '-w',
-        key,
-      ]);
-      if (result.exitCode == 0) {
+      final escapedKey = key.replaceAll(r'\', r'\\').replaceAll('"', r'\"');
+      final process = await Process.start('/usr/bin/security', ['-i']);
+      process.stdin.write(
+        'add-generic-password -U -s "$_service" -a "$_account" -w "$escapedKey"\n',
+      );
+      await process.stdin.close();
+      final exitCode = await process.exitCode;
+      if (exitCode == 0) {
         await _PosixFallbackStore.write(dirResolver, null);
         return;
       }
@@ -420,10 +421,24 @@ abstract final class _PosixFallbackStore {
       if (await file.exists()) await file.delete();
       return;
     }
-    await _writeAtomicBytes(file, Uint8List.fromList(utf8.encode(key)));
+    final bytes = Uint8List.fromList(utf8.encode(key));
+    final tmp = File('${file.path}.tmp');
     try {
-      await Process.run('chmod', ['600', file.path]);
-    } catch (_) {}
+      // Create empty file and lock down permissions BEFORE writing secret bytes.
+      await tmp.writeAsBytes(const [], flush: true);
+      try {
+        await Process.run('chmod', ['600', tmp.path]);
+      } catch (_) {}
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
+    } catch (_) {
+      if (await tmp.exists()) {
+        try {
+          await tmp.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 }
 

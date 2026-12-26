@@ -52,7 +52,8 @@ class AppDatabase extends _$AppDatabase {
         },
         onUpgrade: (m, from, to) async {
           final file = dbFile;
-          if (file != null) {
+          if (file != null &&
+              !(autoBackup?.hasBackedUpUpgrade(file, from, to) ?? false)) {
             await autoBackup?.backupDatabaseFile(
               file,
               reason: 'v${from}_to_v$to',
@@ -162,6 +163,7 @@ final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final autoBackup = ref.watch(autoBackupServiceProvider);
   final executor = LazyDatabase(() async {
     final file = await AppDatabase.defaultDatabaseFile();
+    await autoBackup.backupBeforeUpgradeIfNeeded(file, targetSchemaVersion: 3);
     return AppDatabase.openFile(file);
   });
   final db = AppDatabase(executor, autoBackup: autoBackup);

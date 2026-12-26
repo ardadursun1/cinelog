@@ -224,6 +224,14 @@ class BackupService {
       final itemIdByKey = <TitleKey, int>{
         for (final entry in existing.entries) entry.key: entry.value.id,
       };
+      final existingWatchLogSigs = <int, Set<String>>{};
+      if (!overwriteExisting) {
+        for (final l in await _db.select(_db.watchLogs).get()) {
+          (existingWatchLogSigs[l.itemId] ??= <String>{}).add(
+            _watchLogSignature(l.watchedAt, l.isRewatch, l.userRating, l.note),
+          );
+        }
+      }
 
       for (final item in decoded.items) {
         final key = (tmdbId: item.tmdbId, mediaType: item.mediaType);
@@ -335,19 +343,31 @@ class BackupService {
             );
           }
           if (item.watchLogs.isNotEmpty) {
-            b.insertAll(
-              _db.watchLogs,
-              [
-                for (final l in item.watchLogs)
-                  WatchLogsCompanion.insert(
-                    itemId: id,
-                    watchedAt: l.watchedAt,
-                    userRating: Value(l.userRating),
-                    note: Value(l.note),
-                    isRewatch: Value(l.isRewatch),
-                  ),
-              ],
-            );
+            final sigs = existingWatchLogSigs.putIfAbsent(id, () => <String>{});
+            final toInsert = <WatchLogsCompanion>[];
+            for (final l in item.watchLogs) {
+              if (!overwriteExisting) {
+                final sig = _watchLogSignature(
+                  l.watchedAt,
+                  l.isRewatch,
+                  l.userRating,
+                  l.note,
+                );
+                if (!sigs.add(sig)) continue;
+              }
+              toInsert.add(
+                WatchLogsCompanion.insert(
+                  itemId: id,
+                  watchedAt: l.watchedAt,
+                  userRating: Value(l.userRating),
+                  note: Value(l.note),
+                  isRewatch: Value(l.isRewatch),
+                ),
+              );
+            }
+            if (toInsert.isNotEmpty) {
+              b.insertAll(_db.watchLogs, toInsert);
+            }
           }
           if (item.mediaType == MediaType.tv) {
             b.insertAllOnConflictUpdate(_db.tvSeasons, [
@@ -440,6 +460,15 @@ class BackupService {
       errors: decoded.errors,
     );
   }
+
+  static String _watchLogSignature(
+    DateTime watchedAt,
+    bool isRewatch,
+    int? userRating,
+    String? note,
+  ) =>
+      '${watchedAt.toUtc().millisecondsSinceEpoch}|${isRewatch ? 1 : 0}|'
+      '${userRating ?? ''}|${note ?? ''}';
 
   static LibraryItemsCompanion _toCompanion(
     BackupItem i, {

@@ -34,11 +34,14 @@ class AppShell extends ConsumerWidget {
   }
 
   void _triggerRandomPick(WidgetRef ref) {
-    if (navigationShell.currentIndex != 0 &&
-        navigationShell.currentIndex != 1) {
+    if (navigationShell.currentIndex == 0) {
+      ref.read(searchRandomPickSignalProvider.notifier).trigger();
+      return;
+    }
+    if (navigationShell.currentIndex > 1) {
       navigationShell.goBranch(1);
     }
-    ref.read(randomPickSignalProvider.notifier).trigger();
+    ref.read(libraryRandomPickSignalProvider.notifier).trigger();
   }
 
   @override

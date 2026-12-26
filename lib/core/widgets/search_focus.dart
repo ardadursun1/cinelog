@@ -16,7 +16,10 @@ final searchFocusSignalProvider =
 final librarySearchFocusSignalProvider =
     NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
 
-final randomPickSignalProvider =
+final searchRandomPickSignalProvider =
+    NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
+
+final libraryRandomPickSignalProvider =
     NotifierProvider<SearchFocusSignal, int>(SearchFocusSignal.new);
 
 final searchFocusNodeProvider = Provider.autoDispose<FocusNode>((ref) {

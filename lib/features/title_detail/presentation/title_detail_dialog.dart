@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -51,6 +52,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
   int? _boundItemId;
   int? _syncedRuntimeItemId;
   int? _syncedBackdropItemId;
+  int? _syncedPeopleItemId;
   bool _savingNote = false;
   bool _autoAddedByFavorite = false;
   bool _showWatchHistory = false;
@@ -103,6 +105,59 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
     });
   }
 
+  void _syncPeopleIfNeeded(LibraryItem? item, RichTitleDetails? rich) {
+    if (item == null ||
+        rich == null ||
+        _syncedPeopleItemId == item.id ||
+        (rich.creators.isEmpty && rich.cast.isEmpty)) {
+      return;
+    }
+    _syncedPeopleItemId = item.id;
+    final people = <ItemPeopleCompanion>[];
+    final seen = <(int, String)>{};
+    for (final c in rich.creators) {
+      final id = c.id;
+      if (id == null) continue;
+      final role =
+          item.mediaType == MediaType.movie ? 'Director' : 'Creator';
+      if (seen.add((id, role))) {
+        people.add(
+          ItemPeopleCompanion.insert(
+            itemId: item.id,
+            personId: id,
+            name: c.name,
+            role: role,
+            profilePath: c.profilePath != null
+                ? Value(c.profilePath)
+                : const Value.absent(),
+          ),
+        );
+      }
+    }
+    for (final member in rich.cast) {
+      final id = member.id;
+      if (id == null) continue;
+      if (seen.add((id, 'Cast'))) {
+        people.add(
+          ItemPeopleCompanion.insert(
+            itemId: item.id,
+            personId: id,
+            name: member.name,
+            role: 'Cast',
+            profilePath: member.profilePath != null
+                ? Value(member.profilePath)
+                : const Value.absent(),
+          ),
+        );
+      }
+    }
+    if (people.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(libraryDaoProvider).replacePeople(item.id, people);
+    });
+  }
+
   Future<void> _flushUnsavedNoteIfNeeded(LibraryItem? item) async {
     if (item == null || _boundItemId != item.id) return;
     final trimmed = _noteController.text.trim();
@@ -131,6 +186,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _boundItemId = null;
       _syncedRuntimeItemId = null;
       _syncedBackdropItemId = null;
+      _syncedPeopleItemId = null;
       _autoAddedByFavorite = false;
       _showWatchHistory = false;
       _noteController.clear();
@@ -150,6 +206,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
       _boundItemId = null;
       _syncedRuntimeItemId = null;
       _syncedBackdropItemId = null;
+      _syncedPeopleItemId = null;
       _autoAddedByFavorite = false;
       _showWatchHistory = false;
       _noteController.clear();
@@ -258,6 +315,7 @@ class _TitleDetailDialogState extends ConsumerState<TitleDetailDialog> {
     _syncNoteField(item);
     _syncRuntimeIfNeeded(item, rich?.runtimeMinutes);
     _syncBackdropIfNeeded(item, rich?.backdropPath);
+    _syncPeopleIfNeeded(item, rich);
     final effectiveBackdrop = rich?.backdropPath ?? item?.backdropPath;
 
     final scheme = Theme.of(context).colorScheme;

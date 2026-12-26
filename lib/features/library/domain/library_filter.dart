@@ -111,9 +111,44 @@ class LibraryFilter {
     return false;
   }
 
+  /// Produces a Turkish-aware lowercase sort key so `ç, ğ, ı, i, ö, ş, ü`
+  /// collate between their base Latin letters instead of after `z`.
+  static String turkishSortKey(String input) {
+    final buf = StringBuffer();
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      switch (ch) {
+        case 'Ç':
+        case 'ç':
+          buf.write('c~');
+        case 'Ğ':
+        case 'ğ':
+          buf.write('g~');
+        case 'I':
+        case 'ı':
+          buf.write('h~');
+        case 'İ':
+        case 'i':
+          buf.write('i');
+        case 'Ö':
+        case 'ö':
+          buf.write('o~');
+        case 'Ş':
+        case 'ş':
+          buf.write('s~');
+        case 'Ü':
+        case 'ü':
+          buf.write('u~');
+        default:
+          buf.write(ch.toLowerCase());
+      }
+    }
+    return buf.toString();
+  }
+
   int _compare(LibraryEntry a, LibraryEntry b) {
     final byTitle =
-        a.item.title.toLowerCase().compareTo(b.item.title.toLowerCase());
+        turkishSortKey(a.item.title).compareTo(turkishSortKey(b.item.title));
     switch (sort) {
       case LibrarySort.addedDesc:
         return b.item.addedAt.compareTo(a.item.addedAt);

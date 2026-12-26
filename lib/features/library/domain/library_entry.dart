@@ -50,20 +50,46 @@ class LibraryEntry {
         : position;
   }
 
-  /// Returns a compact airing badge label for TV shows when `nextAirDate` is known.
-  String? airingBadgeFor(AppLanguage lang, {DateTime? now}) {
-    if (!isTv) return null;
-    final nextAir = item.nextAirDate;
-    if (nextAir == null) return null;
+  /// Total episode count across seasons whose air date is null or `<= today`.
+  int airedEpisodeCount([DateTime? now]) {
+    if (seasonCounts.isEmpty) return 0;
     final ref = now ?? DateTime.now();
     final today = DateTime(ref.year, ref.month, ref.day);
-    final airDay = DateTime(nextAir.year, nextAir.month, nextAir.day);
-    if (airDay.isAfter(today)) {
-      final d = nextAir.day.toString().padLeft(2, '0');
-      final m = nextAir.month.toString().padLeft(2, '0');
-      return lang.pick('Yeni Bölüm: $d.$m', 'Next Ep: $d.$m');
+    var total = 0;
+    for (final (sNum, epCount) in seasonCounts) {
+      final seasonAir = seasonAirDates[sNum];
+      if (seasonAir != null) {
+        final airDay = DateTime(seasonAir.year, seasonAir.month, seasonAir.day);
+        if (airDay.isAfter(today)) continue;
+      }
+      total += epCount;
     }
-    if (nextEpisode != null) {
+    return total;
+  }
+
+  /// Returns a compact airing badge label for TV shows when `nextAirDate` is known
+  /// or when a previously watched show has newly aired unwatched episodes.
+  String? airingBadgeFor(AppLanguage lang, {DateTime? now}) {
+    if (!isTv) return null;
+    final ref = now ?? DateTime.now();
+    final today = DateTime(ref.year, ref.month, ref.day);
+    final nextAir = item.nextAirDate;
+    if (nextAir != null) {
+      final airDay = DateTime(nextAir.year, nextAir.month, nextAir.day);
+      if (airDay.isAfter(today)) {
+        final d = nextAir.day.toString().padLeft(2, '0');
+        final m = nextAir.month.toString().padLeft(2, '0');
+        return lang.pick('Yeni Bölüm: $d.$m', 'Next Ep: $d.$m');
+      }
+    }
+    if (item.status == WatchStatus.watching &&
+        nextAir != null &&
+        nextEpisode != null) {
+      return lang.pick('Yeni Bölüm', 'New Episode');
+    }
+    if (item.status == WatchStatus.watched &&
+        watchedEpisodeCount > 0 &&
+        airedEpisodeCount(ref) > watchedEpisodeCount) {
       return lang.pick('Yeni Bölüm', 'New Episode');
     }
     return null;

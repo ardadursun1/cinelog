@@ -504,6 +504,23 @@ class ImdbImportService {
                     airDate: Value(s.airDate),
                   ),
               ]);
+              if (entry.status == WatchStatus.watched) {
+                final epWatchedAt = watchedAt ?? now;
+                b.insertAll(
+                  _db.watchedEpisodes,
+                  [
+                    for (final s in resolved.seasons)
+                      for (var ep = 1; ep <= s.episodeCount; ep++)
+                        WatchedEpisodesCompanion.insert(
+                          itemId: newId,
+                          seasonNumber: s.number,
+                          episodeNumber: ep,
+                          watchedAt: epWatchedAt,
+                        ),
+                  ],
+                  mode: InsertMode.insertOrIgnore,
+                );
+              }
             }
           });
           inserted++;
@@ -538,6 +555,42 @@ class ImdbImportService {
                 updatedAt: Value(now),
               ),
             );
+            if (summary.mediaType == MediaType.tv &&
+                existing.status != WatchStatus.watched &&
+                mergedStatus == WatchStatus.watched) {
+              final seasons = resolved.seasons.isNotEmpty
+                  ? resolved.seasons
+                  : [
+                      for (final s in await (_db.select(_db.tvSeasons)
+                            ..where((t) => t.itemId.equals(existing.id)))
+                          .get())
+                        SeasonInfo(
+                          number: s.seasonNumber,
+                          episodeCount: s.episodeCount,
+                          name: s.name,
+                          airDate: s.airDate,
+                        ),
+                    ];
+              if (seasons.isNotEmpty) {
+                final epWatchedAt = mergedWatchedAt ?? now;
+                await _db.batch(
+                  (b) => b.insertAll(
+                    _db.watchedEpisodes,
+                    [
+                      for (final s in seasons)
+                        for (var ep = 1; ep <= s.episodeCount; ep++)
+                          WatchedEpisodesCompanion.insert(
+                            itemId: existing.id,
+                            seasonNumber: s.number,
+                            episodeNumber: ep,
+                            watchedAt: epWatchedAt,
+                          ),
+                    ],
+                    mode: InsertMode.insertOrIgnore,
+                  ),
+                );
+              }
+            }
             updated++;
           } else {
             unchanged++;

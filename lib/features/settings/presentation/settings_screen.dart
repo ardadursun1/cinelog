@@ -318,8 +318,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         SnackBar(
           content: Text(
             lang.pick(
-              'Letterboxd dosyaları için alt kısımdaki "Letterboxd (.zip / .csv) İçe Aktar" butonunu kullanın.',
-              'For Letterboxd files, please use the "Import Letterboxd (.zip / .csv)" button below.',
+              'Letterboxd veya IMDb dosyaları için alt kısımdaki ilgili içe aktarma butonlarını kullanın.',
+              'For Letterboxd or IMDb files, please use the dedicated import buttons below.',
             ),
           ),
         ),
@@ -1268,8 +1268,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       Text(
                         lang.pick(
-                          'Letterboxd\'dan İçe Aktar',
-                          'Import from Letterboxd',
+                          'Letterboxd & IMDb\'den İçe Aktar',
+                          'Import from Letterboxd & IMDb',
                         ),
                         style: textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w600,

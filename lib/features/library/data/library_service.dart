@@ -24,6 +24,10 @@ class RemovedLibrarySnapshot {
     required this.seasons,
     required this.episodes,
     required this.wasFavorite,
+    this.tags = const [],
+    this.listItems = const [],
+    this.watchLogs = const [],
+    this.people = const [],
   });
 
   final LibraryItem item;
@@ -31,6 +35,10 @@ class RemovedLibrarySnapshot {
   final List<TvSeason> seasons;
   final List<WatchedEpisode> episodes;
   final bool wasFavorite;
+  final List<ItemTag> tags;
+  final List<CustomListItem> listItems;
+  final List<WatchLog> watchLogs;
+  final List<ItemPerson> people;
 }
 
 enum QuickStatusOutcome { added, updated, removed }
@@ -128,6 +136,18 @@ class LibraryService {
         final episodes = await (_db.select(_db.watchedEpisodes)
               ..where((t) => t.itemId.equals(itemId)))
             .get();
+        final tags = await (_db.select(_db.itemTags)
+              ..where((t) => t.itemId.equals(itemId)))
+            .get();
+        final listItems = await (_db.select(_db.customListItems)
+              ..where((t) => t.itemId.equals(itemId)))
+            .get();
+        final watchLogs = await (_db.select(_db.watchLogs)
+              ..where((t) => t.itemId.equals(itemId)))
+            .get();
+        final people = await (_db.select(_db.itemPeople)
+              ..where((t) => t.itemId.equals(itemId)))
+            .get();
 
         final wasFavorite = item.isFavorite;
         await _library.remove(itemId);
@@ -138,6 +158,10 @@ class LibraryService {
           seasons: seasons,
           episodes: episodes,
           wasFavorite: wasFavorite,
+          tags: tags,
+          listItems: listItems,
+          watchLogs: watchLogs,
+          people: people,
         );
       });
 
@@ -199,6 +223,12 @@ class LibraryService {
               );
         }
 
+        final existingListIds = snapshot.listItems.isEmpty
+            ? const <int>{}
+            : {
+                for (final l in await _db.select(_db.customLists).get()) l.id,
+              };
+
         await _db.batch((b) {
           if (snapshot.genres.isNotEmpty) {
             b.insertAll(
@@ -241,11 +271,71 @@ class LibraryService {
               mode: InsertMode.insertOrIgnore,
             );
           }
+          if (snapshot.tags.isNotEmpty) {
+            b.insertAll(
+              _db.itemTags,
+              [
+                for (final t in snapshot.tags)
+                  ItemTagsCompanion.insert(itemId: targetId, tag: t.tag),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            );
+          }
+          final validListItems = [
+            for (final li in snapshot.listItems)
+              if (existingListIds.contains(li.listId)) li,
+          ];
+          if (validListItems.isNotEmpty) {
+            b.insertAll(
+              _db.customListItems,
+              [
+                for (final li in validListItems)
+                  CustomListItemsCompanion.insert(
+                    listId: li.listId,
+                    itemId: targetId,
+                    addedAt: li.addedAt,
+                  ),
+              ],
+              mode: InsertMode.insertOrIgnore,
+            );
+          }
+          if (snapshot.watchLogs.isNotEmpty) {
+            b.insertAll(
+              _db.watchLogs,
+              [
+                for (final wl in snapshot.watchLogs)
+                  WatchLogsCompanion.insert(
+                    itemId: targetId,
+                    watchedAt: wl.watchedAt,
+                    userRating: Value(wl.userRating),
+                    note: Value(wl.note),
+                    isRewatch: Value(wl.isRewatch),
+                  ),
+              ],
+            );
+          }
+          if (snapshot.people.isNotEmpty) {
+            b.insertAll(
+              _db.itemPeople,
+              [
+                for (final p in snapshot.people)
+                  ItemPeopleCompanion.insert(
+                    itemId: targetId,
+                    personId: p.personId,
+                    name: p.name,
+                    role: p.role,
+                    profilePath: Value(p.profilePath),
+                  ),
+              ],
+              mode: InsertMode.insertOrReplace,
+            );
+          }
         });
       });
 
   /// Silently removes an auto-created `planned` entry when the user un-favorites
-  /// a title right after favoriting it, provided no rating/note/episodes exist.
+  /// a title right after favoriting it, provided no rating/note/episodes/tags/
+  /// list memberships/watch logs exist.
   Future<void> removeIfUnmodifiedPlanned(TitleKey key) =>
       _db.transaction(() async {
         final item = await _library.findByKey(key);
@@ -260,6 +350,21 @@ class LibraryService {
               ..limit(1))
             .getSingleOrNull();
         if (hasEpisodes != null) return;
+        final hasTags = await (_db.select(_db.itemTags)
+              ..where((t) => t.itemId.equals(item.id))
+              ..limit(1))
+            .getSingleOrNull();
+        if (hasTags != null) return;
+        final hasListItems = await (_db.select(_db.customListItems)
+              ..where((t) => t.itemId.equals(item.id))
+              ..limit(1))
+            .getSingleOrNull();
+        if (hasListItems != null) return;
+        final hasLogs = await (_db.select(_db.watchLogs)
+              ..where((t) => t.itemId.equals(item.id))
+              ..limit(1))
+            .getSingleOrNull();
+        if (hasLogs != null) return;
         await _library.remove(item.id);
       });
 

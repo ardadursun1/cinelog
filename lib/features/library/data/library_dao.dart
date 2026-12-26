@@ -298,6 +298,36 @@ class LibraryDao {
         ),
       );
 
+  Future<void> replacePeople(int itemId, List<ItemPeopleCompanion> people) =>
+      _db.transaction(() async {
+        await (_db.delete(_db.itemPeople)..where((t) => t.itemId.equals(itemId)))
+            .go();
+        if (people.isEmpty) return;
+        await _db.batch(
+          (b) => b.insertAll(
+            _db.itemPeople,
+            people,
+            mode: InsertMode.insertOrReplace,
+          ),
+        );
+      });
+
+  Future<void> setStatusBatch(List<int> ids, WatchStatus status) {
+    if (ids.isEmpty) return Future.value();
+    return _db.transaction(() async {
+      for (final id in ids) {
+        await setStatus(id, status);
+      }
+    });
+  }
+
+  Future<void> removeBatch(List<int> ids) {
+    if (ids.isEmpty) return Future.value();
+    return _db.transaction(
+      () => (_db.delete(_db.libraryItems)..where((t) => t.id.isIn(ids))).go(),
+    );
+  }
+
   Future<void> remove(int id) =>
        (_db.delete(_db.libraryItems)..where((t) => t.id.equals(id))).go();
 
