@@ -180,6 +180,8 @@ class TmdbClient {
     return TmdbSearchPage.fromJson(json, defaultType: MediaType.movie);
   }
 
+  static final RegExp _imdbIdPattern = RegExp(r'^tt\d{5,12}$');
+
   Future<TmdbSearchItem?> fetchMovieById(
     int tmdbId, {
     CancelToken? cancelToken,
@@ -187,6 +189,38 @@ class TmdbClient {
     if (tmdbId <= 0) return null;
     final json = await _get('movie/$tmdbId', cancelToken: cancelToken);
     return TmdbSearchItem.tryParse(json, defaultType: MediaType.movie);
+  }
+
+  /// Resolves a movie or TV show by IMDb ID (`tt...`) via TMDB `/find/{id}`.
+  /// Returns `null` when the ID format is invalid or TMDB has no match.
+  Future<TmdbSearchItem?> findByImdbId(
+    String imdbId, {
+    CancelToken? cancelToken,
+  }) async {
+    final trimmed = imdbId.trim().toLowerCase();
+    if (!_imdbIdPattern.hasMatch(trimmed)) return null;
+    final json = await _get(
+      'find/$trimmed',
+      query: const {'external_source': 'imdb_id'},
+      cancelToken: cancelToken,
+    );
+    final movieResults = json['movie_results'];
+    if (movieResults is List && movieResults.isNotEmpty) {
+      final parsed = TmdbSearchItem.tryParse(
+        movieResults.first,
+        defaultType: MediaType.movie,
+      );
+      if (parsed != null) return parsed;
+    }
+    final tvResults = json['tv_results'];
+    if (tvResults is List && tvResults.isNotEmpty) {
+      final parsed = TmdbSearchItem.tryParse(
+        tvResults.first,
+        defaultType: MediaType.tv,
+      );
+      if (parsed != null) return parsed;
+    }
+    return null;
   }
 
   static const Set<String> _nicheCategoryKeys = {

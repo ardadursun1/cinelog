@@ -12,8 +12,11 @@ import '../../../core/settings/app_settings_providers.dart';
 import '../../../core/widgets/cached_tmdb_image.dart';
 import '../../backup/data/backup_codec.dart';
 import '../../backup/data/backup_service.dart';
+import '../../backup/data/imdb_codec.dart';
+import '../../backup/data/imdb_import_service.dart';
 import '../../backup/data/letterboxd_codec.dart';
 import '../../backup/data/letterboxd_import_service.dart';
+import '../../backup/presentation/manual_match_dialog.dart';
 import '../../backup/data/zip_archive_reader.dart';
 import '../../library/data/metadata_refresh_service.dart';
 import '../../library/presentation/library_providers.dart';
@@ -33,6 +36,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _obscure = true;
   bool _testing = false;
   bool _importingLetterboxd = false;
+  bool _importingImdb = false;
   bool _refreshingMetadata = false;
   bool _clearingCache = false;
   bool _initializedFromStore = false;
@@ -659,65 +663,202 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       '${result.inserted} added, ${result.updated} updated$unchangedSuffix.',
     );
 
-    if (result.unmatchedTitles.isEmpty) {
+    if (result.unmatchedEntries.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(summary)),
       );
       return;
     }
 
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          lang.pick(
-            'Letterboxd İçe Aktarma Tamamlandı',
-            'Letterboxd Import Completed',
-          ),
-        ),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 340),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(summary),
-              const SizedBox(height: 12),
-              Text(
-                lang.pick(
-                  'TMDB\'de eşleşmeyen başlıklar (${result.unmatchedTitles.length}):',
-                  'Titles not matched on TMDB (${result.unmatchedTitles.length}):',
-                ),
-                style: Theme.of(ctx).textTheme.labelLarge,
-              ),
-              const SizedBox(height: 6),
-              Flexible(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      result.unmatchedTitles.map((t) => '• $t').join('\n'),
-                      style: Theme.of(ctx).textTheme.bodySmall,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(lang.pick('Tamam', 'OK')),
-          ),
-        ],
-      ),
+    await showImportResultWithManualMatchDialog(
+      context,
+      lang: lang,
+      titleTr: 'Letterboxd İçe Aktarma Tamamlandı',
+      titleEn: 'Letterboxd Import Completed',
+      summary: summary,
+      unmatchedEntries: result.unmatchedEntries,
     );
+  }
+
+  Future<void> _importImdb(AppLanguage lang) async {
+    if (_importingImdb) return;
+
+    if (!ref.read(apiKeyProvider).hasKey) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            lang.pick(
+              'IMDb verilerini eşleştirmek için önce yukarıdan geçerli bir TMDB API anahtarı kaydedin.',
+              'Please save a valid TMDB API key above first to match IMDb entries.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+
+    final selectedFiles = await openFiles(
+      acceptedTypeGroups: [
+        XTypeGroup(
+          label: lang.pick('IMDb Verisi (.csv)', 'IMDb Data (.csv)'),
+          extensions: const ['csv'],
+        ),
+      ],
+    );
+    if (selectedFiles.isEmpty || !mounted) return;
+
+    setState(() => _importingImdb = true);
+    final cancelToken = CancelToken();
+    final progressNotifier = ValueNotifier<_LetterboxdProgressState>(
+      const _LetterboxdProgressState(processed: 0, total: 0, currentTitle: ''),
+    );
+    BuildContext? dialogContext;
+    var dialogShown = false;
+
+    try {
+      for (final f in selectedFiles) {
+        final len = await f.length();
+        if (len > kMaxLetterboxdCsvBytes) {
+          throw const ImdbFormatException(
+            'CSV dosyası çok büyük (en fazla 20 MB).',
+            'CSV file is too large (max 20 MB).',
+          );
+        }
+      }
+
+      if (!mounted) return;
+      dialogShown = true;
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return _LetterboxdProgressDialog(
+            lang: lang,
+            progress: progressNotifier,
+            titleTr: 'IMDb İçe Aktarılıyor',
+            titleEn: 'Importing from IMDb',
+            onCancel: () {
+              if (!cancelToken.isCancelled) {
+                cancelToken.cancel();
+              }
+            },
+          );
+        },
+      );
+
+      final csvInputs = <({String fileName, String content})>[];
+      for (final f in selectedFiles) {
+        final bytes = await f.readAsBytes();
+        csvInputs.add((fileName: f.name, content: utf8.decode(bytes)));
+      }
+
+      final result = await ref.read(imdbImportServiceProvider).importCsvFiles(
+            csvInputs,
+            cancelToken: cancelToken,
+            onProgress: (processed, total, title) {
+              progressNotifier.value = _LetterboxdProgressState(
+                processed: processed,
+                total: total,
+                currentTitle: title,
+              );
+            },
+          );
+
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+
+      if (!mounted) return;
+      final unchangedSuffix = result.unchanged > 0
+          ? lang.pick(
+              ', ${result.unchanged} kayıt zaten güncel',
+              ', ${result.unchanged} already up to date',
+            )
+          : '';
+      final summary = lang.pick(
+        '${result.inserted} yeni eklendi, ${result.updated} güncellendi$unchangedSuffix.',
+        '${result.inserted} added, ${result.updated} updated$unchangedSuffix.',
+      );
+
+      if (result.unmatchedEntries.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(summary)),
+        );
+      } else {
+        await showImportResultWithManualMatchDialog(
+          context,
+          lang: lang,
+          titleTr: 'IMDb İçe Aktarma Tamamlandı',
+          titleEn: 'IMDb Import Completed',
+          summary: summary,
+          unmatchedEntries: result.unmatchedEntries,
+        );
+      }
+    } on ImdbFormatException catch (e) {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.messageFor(lang))),
+        );
+      }
+    } on TmdbException catch (e) {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.userMessageForLang(lang))),
+        );
+      }
+    } on FormatException {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              lang.pick(
+                'CSV dosyası UTF-8 metin olarak okunamadı.',
+                'CSV file could not be read as UTF-8 text.',
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+        dialogShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              lang.pick(
+                'IMDb içe aktarma başarısız: $e',
+                'IMDb import failed: $e',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (dialogShown && dialogContext != null && dialogContext!.mounted) {
+        Navigator.of(dialogContext!).pop();
+      }
+      progressNotifier.dispose();
+      if (mounted) {
+        setState(() => _importingImdb = false);
+      }
+    }
   }
 
   @override
@@ -1145,17 +1286,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      FilledButton.tonalIcon(
-                        onPressed: _importingLetterboxd
-                            ? null
-                            : () => _importLetterboxd(lang),
-                        icon: const Icon(Icons.movie_filter_outlined),
-                        label: Text(
-                          lang.pick(
-                            'Letterboxd (.zip / .csv) İçe Aktar',
-                            'Import Letterboxd (.zip / .csv)',
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _importingLetterboxd || _importingImdb
+                                ? null
+                                : () => _importLetterboxd(lang),
+                            icon: const Icon(Icons.movie_filter_outlined),
+                            label: Text(
+                              lang.pick(
+                                'Letterboxd (.zip / .csv) İçe Aktar',
+                                'Import Letterboxd (.zip / .csv)',
+                              ),
+                            ),
                           ),
-                        ),
+                          FilledButton.tonalIcon(
+                            onPressed: _importingLetterboxd || _importingImdb
+                                ? null
+                                : () => _importImdb(lang),
+                            icon: const Icon(Icons.local_movies_outlined),
+                            label: Text(
+                              lang.pick(
+                                'IMDb (.csv) İçe Aktar',
+                                'Import IMDb (.csv)',
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),

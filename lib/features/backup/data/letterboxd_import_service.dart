@@ -9,6 +9,7 @@ import '../../../core/network/tmdb_client.dart';
 import '../../../core/network/tmdb_models.dart';
 import '../../../core/network/tmdb_providers.dart';
 import '../../library/domain/watch_status.dart';
+import '../domain/unmatched_import_entry.dart';
 import 'letterboxd_codec.dart';
 
 typedef LetterboxdProgressCallback = void Function(
@@ -23,6 +24,7 @@ class LetterboxdImportResult {
     required this.updated,
     required this.unchanged,
     required this.unmatchedTitles,
+    this.unmatchedEntries = const [],
     required this.skippedRows,
   });
 
@@ -30,6 +32,7 @@ class LetterboxdImportResult {
   final int updated;
   final int unchanged;
   final List<String> unmatchedTitles;
+  final List<UnmatchedImportEntry> unmatchedEntries;
   final int skippedRows;
 }
 
@@ -95,7 +98,7 @@ class LetterboxdImportService {
     final entries = parsed.entries;
     final total = entries.length;
     final resolvedSlots = List<_ResolvedImportItem?>.filled(total, null);
-    final unmatchedSlots = List<String?>.filled(total, null);
+    final unmatchedSlots = List<UnmatchedImportEntry?>.filled(total, null);
 
     var nextIndex = 0;
     var processed = 0;
@@ -133,7 +136,16 @@ class LetterboxdImportService {
               cancelToken: cancelToken,
             );
             if (match == null) {
-              unmatchedSlots[idx] = entry.displayLabel;
+              unmatchedSlots[idx] = UnmatchedImportEntry(
+                title: entry.name,
+                year: entry.year,
+                status: entry.status,
+                userRating: entry.userRating,
+                note: entry.note,
+                isFavorite: entry.isFavorite,
+                addedAt: entry.addedAt,
+                watchedAt: entry.watchedAt,
+              );
             } else {
               var seasons = const <SeasonInfo>[];
               if (match.mediaType == MediaType.tv &&
@@ -168,7 +180,16 @@ class LetterboxdImportService {
             cancelToken?.cancel();
             break;
           }
-          unmatchedSlots[idx] = entry.displayLabel;
+          unmatchedSlots[idx] = UnmatchedImportEntry(
+            title: entry.name,
+            year: entry.year,
+            status: entry.status,
+            userRating: entry.userRating,
+            note: entry.note,
+            isFavorite: entry.isFavorite,
+            addedAt: entry.addedAt,
+            watchedAt: entry.watchedAt,
+          );
         }
 
         processed++;
@@ -199,14 +220,15 @@ class LetterboxdImportService {
       }
     }
 
-    final unmatched = unmatchedSlots.nonNulls.toList();
+    final unmatchedEntries = unmatchedSlots.nonNulls.toList();
     final counts = await _persistResolvedItems(mergedByTmdbKey.values.toList());
 
     return LetterboxdImportResult(
       inserted: counts.inserted,
       updated: counts.updated,
       unchanged: counts.unchanged,
-      unmatchedTitles: unmatched,
+      unmatchedTitles: [for (final u in unmatchedEntries) u.displayLabel],
+      unmatchedEntries: unmatchedEntries,
       skippedRows: parsed.skippedRows,
     );
   }
